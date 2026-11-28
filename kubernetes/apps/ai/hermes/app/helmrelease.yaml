@@ -74,22 +74,56 @@ spec:
           reloader.stakater.com/auto: "true"
         pod:
           securityContext:
-            fsGroup: 10000
+            fsGroup: 1000
             fsGroupChangePolicy: OnRootMismatch
-            runAsGroup: 10000
+            runAsGroup: 1000
             runAsNonRoot: true
-            runAsUser: 10000
+            runAsUser: 1000
             seccompProfile:
               type: RuntimeDefault
           terminationGracePeriodSeconds: 60
         initContainers:
+          # Remap the image's hermes account without running the agent as root.
+          # Only the private PVC is mounted here; the NAS mount is app-only.
+          runtime-identity:
+            image: &image
+              repository: docker.io/nousresearch/hermes-agent
+              tag: v0.23.5@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+            command:
+              - /bin/sh
+              - -ec
+              - |
+                sed 's/^hermes:x:10000:10000:/hermes:x:1000:1000:/' /etc/passwd > /identity/passwd
+                sed 's/^hermes:x:10000:/hermes:x:1000:/' /etc/group > /identity/group
+                grep -q '^hermes:x:1000:1000:' /identity/passwd
+                grep -q '^hermes:x:1000:' /identity/group
+                chmod 0644 /identity/passwd /identity/group
+                find /opt/data -xdev \( -uid 10000 -o -gid 10000 \) -exec chown -h 1000:1000 {} +
+                chown 1000:1000 /opt/data
+            resources:
+              requests:
+                cpu: 10m
+              limits:
+                memory: 64Mi
+            securityContext:
+              runAsUser: 0
+              runAsGroup: 0
+              runAsNonRoot: false
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+                add:
+                  - CHOWN
+                  - DAC_OVERRIDE
           # Run the image's config migration before s6 starts. Its own boot hook calls it through
           # `s6-setuidgid hermes`, which needs CAP_SETGID and fails as non-root. Skipped on first
           # boot only when no profile config exists yet.
           config-migrate:
-            image: &image
-              repository: docker.io/nousresearch/hermes-agent
-              tag: v0.23.5@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+            dependsOn:
+              - runtime-identity
+            image: *image
             command:
               - /bin/sh
               - -c
@@ -194,6 +228,26 @@ spec:
               globalMounts:
                 - path: /opt/data
     persistence:
+      identity:
+        type: emptyDir
+        advancedMounts:
+          hermes:
+            runtime-identity:
+              - path: /identity
+            config-migrate:
+              - path: /etc/passwd
+                subPath: passwd
+                readOnly: true
+              - path: /etc/group
+                subPath: group
+                readOnly: true
+            app:
+              - path: /etc/passwd
+                subPath: passwd
+                readOnly: true
+              - path: /etc/group
+                subPath: group
+                readOnly: true
       media:
         type: nfs
         server: 192.168.1.36
