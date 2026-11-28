@@ -29,6 +29,28 @@ Profile-only settings such as `providers`, `secrets.command`, and
 `skills.external_dirs` belong in the profile's persistent `config.yaml`, not the
 managed overlay. See the reference README for the upstream ownership limitation.
 
+## sub2api provider
+
+The default persistent profile has a `sub2api` provider. In the dashboard, open
+Settings → Providers, edit `sub2api`, enter the API key, and use model discovery
+to choose an available GPT model. Select it as the default model when ready.
+The key is stored by Hermes on the PVC, outside Git.
+
+The profile's provider configuration is:
+
+```yaml
+providers:
+  sub2api:
+    name: sub2api
+    api: https://cliproxy.sunsilk.id.vn/v1
+    transport: codex_responses
+    discover_models: true
+```
+
+The HTTPS hostname routes to the existing sub2api application despite its name.
+This endpoint was verified from the Hermes pod; the `sub2api-app` ClusterIP timed
+out at setup. Add this provider to each new profile that should use it.
+
 The ArtifactGenerator automatically discovers the Hermes directory. The `hermes`
 Flux Kustomization consumes its ExternalArtifact and the shared StatefulSet
 Kopiur component.
