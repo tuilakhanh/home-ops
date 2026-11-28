@@ -95,6 +95,7 @@ spec:
               HERMES_HOME: /opt/data
               HERMES_WRITE_SAFE_ROOT: /opt/data
               HOME: /opt/data
+              PATH: /opt/data/bin:/opt/hermes/bin:/opt/hermes/.venv/bin:/opt/data/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             probes:
               # A fresh cron ticker heartbeat (written every 60s by the gateway) is required.
               liveness:
@@ -157,6 +158,14 @@ spec:
               globalMounts:
                 - path: /opt/data
     persistence:
+      media:
+        type: nfs
+        server: 192.168.1.36
+        path: /mnt/disk
+        advancedMounts:
+          hermes:
+            app:
+              - path: /mnt/disk
       config:
         type: configMap
         name: hermes-config
