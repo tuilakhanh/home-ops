@@ -10,4 +10,5 @@ components:
 resources:
   - ./namespace.yaml
   - ./cliproxyapi/ks.yaml
+  - ./hermes/ks.yaml
   - ./sub2api/ks.yaml

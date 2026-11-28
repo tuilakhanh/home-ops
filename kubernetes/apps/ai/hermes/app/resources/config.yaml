@@ -1,0 +1,31 @@
+---
+# Managed infrastructure overlay; profile preferences remain on the PVC.
+dashboard:
+  oauth:
+    provider: self-hosted
+    self_hosted:
+      client_id: hermes
+      issuer: https://idm.tuilakhanh.id.vn/oauth2/openid/hermes
+      scopes: openid profile email
+  public_url: https://hermes-dash.tuilakhanh.id.vn
+
+gateway:
+  multiplex_profiles: true
+
+security:
+  redact_secrets: true
+
+terminal:
+  backend: local
+  cwd: /opt/data/workspace
+
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+  public_url: https://hermes.tuilakhanh.id.vn
