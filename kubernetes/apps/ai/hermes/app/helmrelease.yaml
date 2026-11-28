@@ -28,6 +28,42 @@ spec:
                     protocol: TCP
                   - port: "9119"
                     protocol: TCP
+          # DSR service replies arrive as ingress to the client's ephemeral port.
+          - fromEndpoints:
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: download
+                  app.kubernetes.io/name: sonarr-anime
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: download
+                  app.kubernetes.io/name: qbittorrent
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: media
+                  app.kubernetes.io/name: shoko
+            toPorts:
+              - ports:
+                  - port: "32768"
+                    endPort: 60999
+                    protocol: TCP
+        egress:
+          - toEndpoints:
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: download
+                  app.kubernetes.io/name: sonarr-anime
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: download
+                  app.kubernetes.io/name: qbittorrent
+            toPorts:
+              - ports:
+                  - port: "8080"
+                    protocol: TCP
+          - toEndpoints:
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: media
+                  app.kubernetes.io/name: shoko
+            toPorts:
+              - ports:
+                  - port: "8111"
+                    protocol: TCP
     defaultPodOptions:
       automountServiceAccountToken: false
       enableServiceLinks: false
