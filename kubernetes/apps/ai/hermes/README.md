@@ -32,9 +32,12 @@ managed overlay. See the reference README for the upstream ownership limitation.
 ## sub2api provider
 
 The default persistent profile has a `sub2api` provider. In the dashboard, open
-Settings → Providers, edit `sub2api`, enter the API key, and use model discovery
-to choose an available GPT model. Select it as the default model when ready.
-The key is stored by Hermes on the PVC, outside Git.
+[Keys](https://hermes-dash.tuilakhanh.id.vn/env), scroll to **Custom Keys**, and
+add `SUB2API_API_KEY`. Enter the API key value and save it. Then open
+[Models](https://hermes-dash.tuilakhanh.id.vn/models), click **Change** beside the
+main model, and choose an available GPT model from sub2api. The key is stored by Hermes on
+the PVC, outside Git. The standalone dashboard has different navigation from
+the desktop app's Settings → Providers → Custom Endpoints screen.
 
 The profile's provider configuration is:
 
@@ -45,6 +48,7 @@ providers:
     api: https://cliproxy.sunsilk.id.vn/v1
     transport: codex_responses
     discover_models: true
+    key_env: SUB2API_API_KEY
 ```
 
 The HTTPS hostname routes to the existing sub2api application despite its name.
