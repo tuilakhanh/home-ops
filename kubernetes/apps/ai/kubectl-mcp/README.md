@@ -7,6 +7,12 @@ Adapted from [bjw-s-labs/home-ops](https://github.com/bjw-s-labs/home-ops/tree/m
 The service is internal and headless: DNS returns the pod address directly,
 avoiding this cluster's DSR service-reply issue.
 
+The listener binds only to its pod IP, supplied by the Downward API; it does not
+listen on loopback. `MCP_ALLOWED_HOSTS` contains only the service hostname, with
+and without port 8000. FastMCP treats that list as additional hosts and implicitly
+accepts localhost Host headers; the pod-IP bind prevents actual localhost socket
+connections without patching the upstream library.
+
 Cilium permits inbound port 8000 only from Hermes pods in `ai`. The server's
 egress labels permit cluster DNS and the Kubernetes API. No public HTTPRoute is
 created. The internal connection uses the network policy as its access boundary,

@@ -56,11 +56,15 @@ spec:
               - --transport
               - streamable-http
               - --host
-              - 0.0.0.0
+              - $(POD_IP)
               - --port
               - "8000"
               - --read-only
             env:
+              POD_IP:
+                valueFrom:
+                  fieldRef:
+                    fieldPath: status.podIP
               MCP_ALLOWED_HOSTS: kubectl-mcp.ai.svc.cluster.local,kubectl-mcp.ai.svc.cluster.local:8000
               MCP_ALLOW_UNAUTHENTICATED: "true"
               MCP_K8S_PROVIDER: in-cluster
