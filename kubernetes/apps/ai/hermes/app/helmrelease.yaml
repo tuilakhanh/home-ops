@@ -47,6 +47,15 @@ spec:
         egress:
           - toEndpoints:
               - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: ai
+                  app.kubernetes.io/name: kubectl-mcp
+                  app.kubernetes.io/instance: kubectl-mcp
+            toPorts:
+              - ports:
+                  - port: "8000"
+                    protocol: TCP
+          - toEndpoints:
+              - matchLabels:
                   k8s:io.kubernetes.pod.namespace: download
                   app.kubernetes.io/name: sonarr-anime
               - matchLabels:

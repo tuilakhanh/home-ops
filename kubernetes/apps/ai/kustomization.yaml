@@ -11,4 +11,5 @@ resources:
   - ./namespace.yaml
   - ./cliproxyapi/ks.yaml
   - ./hermes/ks.yaml
+  - ./kubectl-mcp/ks.yaml
   - ./sub2api/ks.yaml
