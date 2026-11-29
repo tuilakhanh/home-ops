@@ -61,7 +61,7 @@ spec:
               - "8000"
               - --read-only
             env:
-              MCP_ALLOWED_HOSTS: kubectl-mcp.ai.svc.cluster.local,kubectl-mcp.ai.svc.cluster.local:8000,127.0.0.1:8000,localhost:8000
+              MCP_ALLOWED_HOSTS: kubectl-mcp.ai.svc.cluster.local,kubectl-mcp.ai.svc.cluster.local:8000
               MCP_ALLOW_UNAUTHENTICATED: "true"
               MCP_K8S_PROVIDER: in-cluster
               PYTHONUNBUFFERED: "1"
