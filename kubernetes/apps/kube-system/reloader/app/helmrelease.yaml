@@ -10,7 +10,7 @@ spec:
     spec:
       url: oci://ghcr.io/stakater/charts/reloader
       ref:
-        tag: 2.2.19
+        tag: 2.2.21
   interval: 1h
   values:
     fullnameOverride: reloader
