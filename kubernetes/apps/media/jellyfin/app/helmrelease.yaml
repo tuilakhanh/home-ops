@@ -74,7 +74,7 @@ spec:
           volumeClaimTemplates:
             - name: config
               accessMode: ReadWriteOnce
-              size: 25Gi
+              size: 50Gi
               storageClass: miroir-local
               dataSourceRef:
                 apiGroup: kopiur.home-operations.com
