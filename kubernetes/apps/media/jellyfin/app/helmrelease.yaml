@@ -108,7 +108,7 @@ spec:
 
     persistence:
       metadata:
-        size: 10Gi
+        size: 25Gi
         accessMode: ReadWriteOnce
         suffix: "metadata"
         storageClass: miroir-local
