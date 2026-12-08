@@ -12,6 +12,26 @@ spec:
       ref:
         tag: 0.29.0
   interval: 1h
+  postRenderers:
+    - kustomize:
+        patches:
+          # The Pod limit also covers the k8tz init container injected at admission.
+          - target:
+              kind: Deployment
+              name: cloudnative-pg
+            patch: |-
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: cloudnative-pg
+              spec:
+                template:
+                  spec:
+                    resources:
+                      requests:
+                        memory: 256Mi
+                      limits:
+                        memory: 512Mi
   values:
     crds:
       create: true

@@ -45,7 +45,7 @@ spec:
                     limits:
                       memory: 1Gi
             runner:
-              capacity: 4
+              capacity: 1
               labels:
                 - ubuntu-latest:k8s:///config/podspec-default.yaml
                 - ubuntu-24.04:k8s:///config/podspec-default.yaml
@@ -59,6 +59,11 @@ spec:
               shutdown_timeout: 3m
           podspec-default.yaml: |-
             automountServiceAccountToken: false
+            resources:
+              requests:
+                memory: 1536Mi
+              limits:
+                memory: 4Gi
             containers:
               - env:
                   - name: DEBIAN_FRONTEND
@@ -67,11 +72,8 @@ spec:
                 imagePullPolicy: IfNotPresent
                 name: main
                 resources:
-                  limits:
-                    memory: 10Gi
                   requests:
                     cpu: 100m
-                    memory: 256Mi
                 volumeMounts:
                   - name: shared
                     mountPath: /shared
@@ -89,6 +91,12 @@ spec:
             restartPolicy: Never
           podspec-dind.yaml: |-
             automountServiceAccountToken: false
+            # One memory ceiling covers both the workflow and its Docker sidecar.
+            resources:
+              requests:
+                memory: 2Gi
+              limits:
+                memory: 6Gi
             initContainers:
               # BuildKit uses this helper for linux/arm64 image builds on the
               # AMD64 node. The runner itself remains an AMD64 job container.
@@ -119,9 +127,6 @@ spec:
                 resources:
                   requests:
                     cpu: 100m
-                    memory: 256Mi
-                  limits:
-                    memory: 10Gi
                 volumeMounts:
                   - name: docker-storage
                     mountPath: /var/lib/docker
@@ -154,11 +159,8 @@ spec:
                 imagePullPolicy: IfNotPresent
                 name: main
                 resources:
-                  limits:
-                    memory: 10Gi
                   requests:
                     cpu: 100m
-                    memory: 256Mi
                 volumeMounts:
                   - name: shared
                     mountPath: /shared

@@ -56,6 +56,11 @@ spec:
     operator:
       replicas: 1
       rollOutPods: true
+      resources:
+        requests:
+          memory: 256Mi
+        limits:
+          memory: 512Mi
       prometheus:
         enabled: true
         serviceMonitor:
