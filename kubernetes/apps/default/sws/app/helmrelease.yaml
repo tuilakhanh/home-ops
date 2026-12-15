@@ -33,7 +33,7 @@ spec:
           app:
             image:
               repository: ghcr.io/static-web-server/static-web-server
-              tag: 2.44.3-alpine@sha256:c15462165d8a87542e4e4e4224989d314f0e95985b69d41cb64fed17f6f4b59e
+              tag: 2.44.4-alpine@sha256:87ca97921d73c5ce41c6b07a06d1e5b5b04aa86b15b28ca378bb1a925d4ef88d
             env:
               SERVER_ROOT: /data
               SERVER_PORT: &port 8080
