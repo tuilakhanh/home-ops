@@ -1,0 +1,155 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app scryer
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      scryer:
+        type: statefulset
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/scryer-media/scryer
+              tag: 0.23.3@sha256:68eb0e7d99f177524159c63f232e8f5176f2e03ab1d1233a18aae4cc9941c693
+            env:
+              SCRYER_AUTH_ENABLED: "true"
+              SCRYER_ADMIN_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: scryer-secret
+                    key: SCRYER_ADMIN_PASSWORD
+              SCRYER_JWT_SIGNING_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: scryer-secret
+                    key: SCRYER_JWT_SIGNING_SECRET
+              SCRYER_DB_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: "{{ .Release.Name }}-postgres"
+                    key: url
+              # Startup refuses a Postgres URL without a password; CNPG pg_hba cert auth ignores it.
+              SCRYER_DB_PASSWORD: unused-client-cert-auth
+              SCRYER_DISABLE_SELF_UPGRADE: "true"
+              SCRYER_PUBLIC_URL: https://scryer.tuilakhanh.id.vn
+              SCRYER_WEBAUTHN_RP_ID: scryer.tuilakhanh.id.vn
+              SCRYER_WEBAUTHN_RP_ORIGIN: https://scryer.tuilakhanh.id.vn
+              SCRYER_RATE_LIMIT_TRUSTED_PROXY_IPS: 10.69.0.0/16
+              SCRYER_MOVIES_PATH: /mnt/disk/media/movies
+              SCRYER_SERIES_PATH: /mnt/disk/media/tvs
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: &port 8080
+                  initialDelaySeconds: 0
+                  periodSeconds: 30
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health/ready
+                    port: *port
+                  initialDelaySeconds: 0
+                  periodSeconds: 30
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                spec:
+                  failureThreshold: 30
+                  periodSeconds: 10
+            resources:
+              requests:
+                cpu: 20m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+
+        statefulset:
+          podManagementPolicy: Parallel
+          persistentVolumeClaimRetentionPolicy:
+            whenDeleted: Retain
+            whenScaled: Retain
+          volumeClaimTemplates:
+            - name: config
+              accessMode: ReadWriteOnce
+              size: 1Gi
+              storageClass: miroir-local
+              dataSourceRef:
+                apiGroup: kopiur.home-operations.com
+                kind: Restore
+                name: '{{ .Release.Name }}-statefulset'
+
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+
+    service:
+      app:
+        ports:
+          http:
+            port: *port
+
+    route:
+      app:
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+        hostnames:
+          - "{{ .Release.Name }}.tuilakhanh.id.vn"
+
+    persistence:
+      cache:
+        type: persistentVolumeClaim
+        suffix: cache
+        accessMode: ReadWriteOnce
+        size: 2Gi
+        storageClass: miroir-local
+        globalMounts:
+          - path: /config/cache
+      # Mounted as a Docker secret so Scryer reads it directly instead of copying it into /config/encryption.key.
+      encryption-key:
+        type: secret
+        name: scryer-secret
+        defaultMode: 0440
+        globalMounts:
+          - path: /run/secrets/scryer_encryption_key
+            subPath: SCRYER_ENCRYPTION_KEY
+            readOnly: true
+      tmp:
+        type: emptyDir
+      media:
+        type: nfs
+        server: 192.168.1.36
+        path: /mnt/disk
+        globalMounts:
+          - path: /mnt/disk/

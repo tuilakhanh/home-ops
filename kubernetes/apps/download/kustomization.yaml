@@ -24,4 +24,5 @@ resources:
   - ./slskd/ks.yaml
   - ./cleanrr/ks.yaml
   - ./radarr-anime/ks.yaml
+  - ./scryer/ks.yaml
   # - ./lingarr/ks.yaml
