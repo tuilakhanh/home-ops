@@ -42,7 +42,6 @@ spec:
                     key: url
               # Startup refuses a Postgres URL without a password; CNPG pg_hba cert auth ignores it.
               SCRYER_DB_PASSWORD: unused-client-cert-auth
-              SCRYER_BACKGROUND_ACQUISITION: "false"
               SCRYER_DISABLE_SELF_UPGRADE: "true"
               SCRYER_PUBLIC_URL: https://scryer.tuilakhanh.id.vn
               SCRYER_WEBAUTHN_RP_ID: scryer.tuilakhanh.id.vn
