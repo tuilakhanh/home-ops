@@ -25,12 +25,6 @@ spec:
               tag: 0.23.3@sha256:68eb0e7d99f177524159c63f232e8f5176f2e03ab1d1233a18aae4cc9941c693
             env:
               SCRYER_AUTH_ENABLED: "true"
-              SCRYER_ADMIN_PASSWORD:
-                valueFrom:
-                  secretKeyRef:
-                    name: scryer-secret
-                    key: SCRYER_ADMIN_PASSWORD
-              SCRYER_ADMIN_PASSWORD_RESET: "true"
               SCRYER_JWT_SIGNING_SECRET:
                 valueFrom:
                   secretKeyRef:
@@ -81,9 +75,9 @@ spec:
             resources:
               requests:
                 cpu: 20m
-                memory: 128Mi
+                memory: 256Mi
               limits:
-                memory: 512Mi
+                memory: 2Gi
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
