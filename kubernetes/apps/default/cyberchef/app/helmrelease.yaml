@@ -38,7 +38,7 @@ spec:
     persistence:
       cyberchef:
         type: image
-        image: ghcr.io/gchq/cyberchef:11.5.0@sha256:f04a39926344faf8e4cbbc8c92fb125d2b466f9be62db09aff23c7c406101a51
+        image: ghcr.io/gchq/cyberchef:11.7.0@sha256:a9a35401a497fa2319d920e06b9e9bfeecb19b99fc9331ce21a5eefc61256c87
         globalMounts:
           - path: /usr/share/nginx/html
             subPath: usr/share/nginx/html
