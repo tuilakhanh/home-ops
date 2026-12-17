@@ -30,6 +30,7 @@ spec:
                   secretKeyRef:
                     name: scryer-secret
                     key: SCRYER_ADMIN_PASSWORD
+              SCRYER_ADMIN_PASSWORD_RESET: "true"
               SCRYER_JWT_SIGNING_SECRET:
                 valueFrom:
                   secretKeyRef:
