@@ -109,18 +109,6 @@ spec:
               kubernetes.io/metadata.name: dev
         kinds:
           - kind: TCPRoute
-    - name: cs2-tcp
-      protocol: TCP
-      port: 30555
-      allowedRoutes:
-        namespaces:
-          from: All
-    - name: cs2-udp
-      protocol: UDP
-      port: 30555
-      allowedRoutes:
-        namespaces:
-          from: All
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/gateway.networking.k8s.io/gateway_v1.json
 apiVersion: gateway.networking.k8s.io/v1

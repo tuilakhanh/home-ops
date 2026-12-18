@@ -1,0 +1,357 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cs-agent-plugins
+data:
+  admins.json: |
+    {
+      "TuiLaKhanh": {
+        "identity": "76561198859902002",
+        "flags": ["@css/root"],
+        "groups": ["#css/admin"]
+      },
+      "lam": {
+        "identity": "76561198359187274",
+        "flags": ["@css/generic"],
+        "groups": ["#css/admin"],
+        "command_overrides": {
+          "css_plugins": true,
+          "css": false
+        }
+      },
+      "tuan": {
+        "identity": "76561199136351515",
+        "flags": ["@css/generic"],
+        "groups": ["#css/admin"],
+        "command_overrides": {
+          "css_plugins": true,
+          "css": false
+        }
+      }
+    }
+
+  core.json: |
+    {
+      "PublicChatTrigger": ["!", "."],
+      "SilentChatTrigger": ["/"],
+      "FollowCS2ServerGuidelines": false,
+      "PluginHotReloadEnabled": true,
+      "PluginAutoLoadEnabled": true,
+      "PluginResolveNugetPackages": false,
+      "ServerLanguage": "en",
+      "UnlockConCommands": true,
+      "UnlockConVars": true,
+      "AutoUpdateEnabled": true,
+      "AutoUpdateURL": "http://gamedata.cssharp.dev",
+      "MaximumFrameTasksExecutedPerTick": 1024
+    }
+
+  WeaponPaints.json: |
+    {
+      "Version": 4,
+      "DatabaseHost": "cs-agent-mysql",
+      "DatabasePort": 3306,
+      "DatabaseUser": "cs2",
+      "DatabasePassword": "",
+      "DatabaseName": "cs2",
+      "CmdRefreshCooldownSeconds": 60,
+      "Additional": {
+        "KnifeEnabled": true,
+        "SkinEnabled": true,
+        "CommandWpEnabled": true,
+        "CommandKillEnabled": true,
+        "CommandKnife": ["hand"],
+        "CommandSkin": ["ws"],
+        "CommandSkinSelection": ["skins"],
+        "CommandRefresh": ["wp"],
+        "CommandKill": ["kill"],
+        "GiveRandomKnife": true,
+        "GiveRandomSkins": true
+      }
+    }
+
+  gamemode_competitive_server.cfg: |
+    // CS2 competitive overrides managed by cs-agent-plugins ConfigMap.
+    sv_region 5
+    mp_autokick 0
+    mp_autoteambalance 1
+    mp_limitteams 2
+    mp_maxrounds 24
+    mp_halftime 1
+    mp_freezetime 2
+    mp_buytime 20
+    mp_roundtime 1.92
+    mp_roundtime_defuse 1.92
+    sv_alltalk 0
+    sv_deadtalk 1
+    sv_allow_votes 0
+    sv_cheats 0
+    log off
+
+  matchzy-admins.json: |
+    {
+      "76561198859902002": "",
+      "76561198359187274": "",
+      "76561199136351515": ""
+    }
+
+  matchzy-override.cfg: |
+    matchzy_demo_recording_enabled false
+    matchzy_knife_enabled_default true
+    matchzy_minimum_ready_required 0
+
+  sync-plugins.py: |
+    #!/usr/bin/env python3
+    import json
+    import os
+    import pathlib
+    import re
+    import shutil
+    import tarfile
+    import tempfile
+    import urllib.request
+    import zipfile
+
+    SCHEMA_VERSION = 2
+    STEAMAPPDIR = pathlib.Path("/home/steam/cs2-dedicated")
+    CSGO_DIR = STEAMAPPDIR / "game" / "csgo"
+    ADDONS_DIR = CSGO_DIR / "addons"
+    CSS_DIR = ADDONS_DIR / "counterstrikesharp"
+    CONFIG_SRC = pathlib.Path("/config")
+    STATE_FILE = STEAMAPPDIR / ".managed-versions.json"
+
+
+    def env(name: str, default: str = "") -> str:
+        return os.environ.get(name, default).strip()
+
+
+    def rm_path(path: pathlib.Path) -> None:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+
+
+    def download(url: str, dest: pathlib.Path) -> None:
+        print(f"Downloading {url}", flush=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "cs-agent-plugin-sync/1.0"})
+        with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as fh:
+            shutil.copyfileobj(resp, fh)
+
+
+    def extract_to_csgo(archive: pathlib.Path) -> None:
+        name = archive.name
+        if name.endswith(".tar.gz") or name.endswith(".tgz"):
+            with tarfile.open(archive, "r:gz") as tf:
+                tf.extractall(CSGO_DIR)
+        elif name.endswith(".zip"):
+            with zipfile.ZipFile(archive, "r") as zf:
+                zf.extractall(CSGO_DIR)
+        else:
+            raise ValueError(f"Unsupported archive: {archive}")
+
+
+    def patch_gameinfo() -> None:
+        gameinfo = CSGO_DIR / "gameinfo.gi"
+        if not gameinfo.exists():
+            return
+        text = gameinfo.read_text(encoding="utf-8")
+        if re.search(r"Game\s+csgo/addons/metamod", text):
+            return
+        updated, count = re.subn(
+            r"(Game_LowViolence\s+csgo_lv[^\n]*\n)",
+            r"\1\n\t\t\tGame\tcsgo/addons/metamod\n",
+            text,
+            count=1,
+        )
+        if count:
+            gameinfo.write_text(updated, encoding="utf-8")
+            print("Patched gameinfo.gi for Metamod", flush=True)
+
+
+    def write_pre_hook() -> None:
+        pre_sh = STEAMAPPDIR / "pre.sh"
+        pre_sh.write_text(
+            """#!/bin/bash
+    set -euo pipefail
+    GAMEINFO="/home/steam/cs2-dedicated/game/csgo/gameinfo.gi"
+    if [ -f "$GAMEINFO" ] && ! grep -Eq 'Game[[:space:]]+csgo/addons/metamod' "$GAMEINFO"; then
+      tmp="$(mktemp)"
+      awk '!done && /Game_LowViolence[[:space:]]+csgo_lv/ { print; print ""; print "\\t\\t\\tGame\\tcsgo/addons/metamod"; done=1; next } { print }' "$GAMEINFO" >"$tmp"
+      cat "$tmp" >"$GAMEINFO"
+      rm -f "$tmp"
+    fi
+    """,
+            encoding="utf-8",
+        )
+        pre_sh.chmod(0o755)
+
+
+    def cleanup_legacy() -> None:
+        print("Running one-time cleanup of legacy plugins and mixed Metamod files...", flush=True)
+        for rel in [
+            "addons/metamod",
+            "addons/metamod.vdf",
+            "addons/metamod_x64.vdf",
+            "addons/RayTrace",
+            "addons/multiaddonmanager",
+            "addons/counterstrikesharp/plugins/MatchUp",
+            "addons/counterstrikesharp/plugins/WeaponPaints",
+            "addons/counterstrikesharp/plugins/gamedata",
+            "addons/counterstrikesharp/plugins/FortniteEmotesNDances",
+            "addons/counterstrikesharp/shared/FortniteEmotesNDancesAPI",
+            "addons/counterstrikesharp/configs/plugins/FortniteEmotesNDances",
+            "addons/counterstrikesharp/gamedata/fortnite_emotes.json",
+            "cfg/MatchUp",
+            "cfg/multiaddonmanager",
+        ]:
+            rm_path(CSGO_DIR / rel)
+
+
+    def sync_components() -> None:
+        if not (CSGO_DIR / "gameinfo.gi").exists():
+            print("CS2 game files not yet installed; skipping plugin sync for initial SteamCMD run.", flush=True)
+            write_pre_hook()
+            return
+
+        state = {}
+        if STATE_FILE.exists():
+            try:
+                state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                state = {}
+
+        if state.get("schema_version") != SCHEMA_VERSION:
+            cleanup_legacy()
+            state = {"schema_version": SCHEMA_VERSION, "components": {}}
+
+        installed = state.setdefault("components", {})
+
+        metamod_ver = env("METAMOD_VERSION", "2.0.0.1494")
+        metamod_suffix = metamod_ver.rsplit(".", 1)[-1]
+        css_ver = env("COUNTERSTRIKESHARP_VERSION", "1.0.381")
+        wp_ver = env("WEAPONPAINTS_VERSION", "build-484")
+        mz_ver = env("MATCHZY_VERSION", "0.9.3")
+        abl_ver = env("ANYBASELIB_VERSION", "0.9.4")
+        mm_ver = env("MENUMANAGER_VERSION", "1.4.1")
+        ps_ver = env("PLAYERSETTINGS_VERSION", "0.9.4")
+
+        components = [
+            (
+                "metamod",
+                metamod_ver,
+                f"https://github.com/alliedmodders/metamod-source/releases/download/{metamod_ver}/mmsource-2.0.0-git{metamod_suffix}-linux.tar.gz",
+                ADDONS_DIR / "metamod/bin/linuxsteamrt64/libserver.so",
+                [ADDONS_DIR / "metamod/bin"],
+            ),
+            (
+                "counterstrikesharp",
+                css_ver,
+                f"https://github.com/roflmuffin/CounterStrikeSharp/releases/download/v{css_ver}/counterstrikesharp-with-runtime-linux-{css_ver}.zip",
+                ADDONS_DIR / "metamod/counterstrikesharp.vdf",
+                [CSS_DIR / "api", CSS_DIR / "bin", CSS_DIR / "dotnet"],
+            ),
+            (
+                "anybaselib",
+                abl_ver,
+                f"https://github.com/NickFox007/AnyBaseLibCS2/releases/download/{abl_ver}/AnyBaseLib.zip",
+                CSS_DIR / "shared/AnyBaseLib/AnyBaseLib.dll",
+                [CSS_DIR / "shared/AnyBaseLib"],
+            ),
+            (
+                "menumanager",
+                mm_ver,
+                f"https://github.com/NickFox007/MenuManagerCS2/releases/download/{mm_ver}/MenuManager.zip",
+                CSS_DIR / "plugins/MenuManagerCore/MenuManagerCore.dll",
+                [CSS_DIR / "plugins/MenuManagerCore"],
+            ),
+            (
+                "playersettings",
+                ps_ver,
+                f"https://github.com/NickFox007/PlayerSettingsCS2/releases/download/{ps_ver}/PlayerSettings.zip",
+                CSS_DIR / "plugins/PlayerSettings/PlayerSettings.dll",
+                [CSS_DIR / "plugins/PlayerSettings", CSS_DIR / "shared/PlayerSettingsApi"],
+            ),
+            (
+                "weaponpaints",
+                wp_ver,
+                f"https://github.com/Nereziel/cs2-WeaponPaints/releases/download/{wp_ver}/WeaponPaints.zip",
+                CSS_DIR / "plugins/WeaponPaints/WeaponPaints.dll",
+                [CSS_DIR / "plugins/WeaponPaints", CSS_DIR / "gamedata/weaponpaints.json"],
+            ),
+            (
+                "matchzy",
+                mz_ver,
+                f"https://github.com/shobhit-pathak/MatchZy/releases/download/{mz_ver}/MatchZy-{mz_ver}.zip",
+                CSS_DIR / "plugins/MatchZy/MatchZy.dll",
+                [CSS_DIR / "plugins/MatchZy", CSS_DIR / "gamedata/matchzy.json"],
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = pathlib.Path(tmp)
+            for name, ver, url, marker, clean_dirs in components:
+                if installed.get(name) == ver and marker.exists():
+                    print(f"[ok] {name}=={ver}", flush=True)
+                    continue
+                print(f"[sync] {name}: {installed.get(name)} -> {ver}", flush=True)
+                for p in clean_dirs:
+                    rm_path(p)
+                archive = tmpdir / url.rsplit("/", 1)[-1]
+                download(url, archive)
+                extract_to_csgo(archive)
+                installed[name] = ver
+
+        dotnet_bin = CSS_DIR / "dotnet" / "dotnet"
+        if dotnet_bin.exists():
+            dotnet_bin.chmod(0o755)
+
+        patch_gameinfo()
+        write_pre_hook()
+        write_configs()
+
+        STATE_FILE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        print("Plugin sync complete.", flush=True)
+
+
+    def copy_cfg(src_name: str, dest: pathlib.Path) -> None:
+        src = CONFIG_SRC / src_name
+        if src.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+
+
+    def write_configs() -> None:
+        copy_cfg("admins.json", CSS_DIR / "configs/admins.json")
+        copy_cfg("core.json", CSS_DIR / "configs/core.json")
+        copy_cfg("gamemode_competitive_server.cfg", CSGO_DIR / "cfg/gamemode_competitive_server.cfg")
+        copy_cfg("matchzy-admins.json", CSGO_DIR / "cfg/MatchZy/admins.json")
+        copy_cfg("matchzy-override.cfg", CSGO_DIR / "cfg/MatchZy/config_override.cfg")
+
+        wp_cfg_path = CSS_DIR / "configs/plugins/WeaponPaints/WeaponPaints.json"
+        wp_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        wp_data = json.loads((CONFIG_SRC / "WeaponPaints.json").read_text(encoding="utf-8"))
+        wp_data["CmdRefreshCooldownSeconds"] = int(env("WEAPONPAINTS_REFRESH_COOLDOWN_SECONDS", "60"))
+        wp_data["DatabaseHost"] = env("WEAPONPAINTS_DB_HOST", "cs-agent-mysql")
+        wp_data["DatabasePort"] = int(env("WEAPONPAINTS_DB_PORT", "3306"))
+        wp_data["DatabaseName"] = env("WEAPONPAINTS_DB_NAME", "cs2")
+        wp_data["DatabaseUser"] = env("WEAPONPAINTS_DB_USER", "cs2")
+        wp_data["DatabasePassword"] = env("WEAPONPAINTS_DB_PASSWORD", "")
+        website = env("WEAPONPAINTS_WEBSITE_URL", "")
+        if website:
+            wp_data["Website"] = website
+        wp_cfg_path.write_text(json.dumps(wp_data, indent=2) + "\n", encoding="utf-8")
+
+        warmup_cfg = CSGO_DIR / "cfg/MatchZy/warmup.cfg"
+        if warmup_cfg.exists():
+            text = warmup_cfg.read_text(encoding="utf-8")
+            if re.search(r"^mp_afterroundmoney\b", text, flags=re.MULTILINE):
+                text = re.sub(r"^mp_afterroundmoney\b.*$", "mp_afterroundmoney 16000", text, flags=re.MULTILINE)
+            else:
+                text = text.rstrip() + "\nmp_afterroundmoney 16000\n"
+            warmup_cfg.write_text(text, encoding="utf-8")
+
+
+    if __name__ == "__main__":
+        sync_components()

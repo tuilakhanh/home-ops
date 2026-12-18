@@ -18,11 +18,51 @@ spec:
         strategy: Recreate
         annotations:
           reloader.stakater.com/auto: "true"
+        initContainers:
+          plugin-sync:
+            image:
+              repository: docker.io/library/python
+              tag: 3.13-slim
+            command:
+              - python3
+              - /config/sync-plugins.py
+            env:
+              METAMOD_VERSION: 2.0.0.1494
+              COUNTERSTRIKESHARP_VERSION: 1.0.381
+              WEAPONPAINTS_VERSION: build-484
+              MATCHZY_VERSION: 0.9.3
+              ANYBASELIB_VERSION: 0.9.4
+              MENUMANAGER_VERSION: 1.4.1
+              PLAYERSETTINGS_VERSION: 0.9.4
+              WEAPONPAINTS_REFRESH_COOLDOWN_SECONDS: "60"
+              WEAPONPAINTS_WEBSITE_URL: https://cs2.tuilakhanh.id.vn
+              WEAPONPAINTS_DB_HOST: cs-agent-mysql
+              WEAPONPAINTS_DB_PORT: "3306"
+              WEAPONPAINTS_DB_NAME: cs2
+              WEAPONPAINTS_DB_USER: cs2
+              WEAPONPAINTS_DB_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: cs-agent-mysql
+                    key: MYSQL_PASSWORD
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              capabilities: {drop: ["ALL"]}
         containers:
           app:
             image:
-              repository: ghcr.io/tuilakhanh/cs2
-              tag: 1.0.3
+              repository: ghcr.io/joedwards32/cs2
+              tag: latest
             command:
               - /bin/bash
               - -c
@@ -43,7 +83,7 @@ spec:
                 else
                   export STEAMCMDDIR="$PERSIST_STEAMCMD"
                 fi
-                exec /bin/bash /home/steam/scripts/start.sh
+                exec /bin/bash /home/steam/entry.sh
             env:
               SKIP_STEAM_UPDATE: "1"
               CS2_SERVERNAME: DXCSAGENT
@@ -59,14 +99,6 @@ spec:
               CS2_LOG: "off"
               TV_ENABLE: "0"
               TV_PORT: &tvPort 27020
-              METAMOD_VERSION: 2.0.0.1494
-              COUNTERSTRIKESHARP_VERSION: 1.0.381
-              WEAPONPAINTS_REFRESH_COOLDOWN_SECONDS: "60"
-              WEAPONPAINTS_WEBSITE_URL: https://cs2.tuilakhanh.id.vn
-              WEAPONPAINTS_DB_HOST: cs-agent-mysql
-              WEAPONPAINTS_DB_PORT: "3306"
-              WEAPONPAINTS_DB_NAME: cs2
-              WEAPONPAINTS_DB_USER: cs2
               SRCDS_TOKEN:
                 valueFrom:
                   secretKeyRef:
@@ -82,11 +114,6 @@ spec:
                   secretKeyRef:
                     name: *app
                     key: CS2_PW
-              WEAPONPAINTS_DB_PASSWORD:
-                valueFrom:
-                  secretKeyRef:
-                    name: cs-agent-mysql
-                    key: MYSQL_PASSWORD
             resources:
               requests:
                 cpu: 2
@@ -174,20 +201,20 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
 
     service:
-      game-tcp:
+      game:
         controller: cs2
-        forceRename: cs-agent-game-tcp
+        type: LoadBalancer
+        forceRename: cs-agent-game
+        annotations:
+          lbipam.cilium.io/ips: 192.168.1.108
+        externalTrafficPolicy: Local
         ports:
-          game:
-            port: *gamePort
+          game-tcp:
+            port: 30555
             targetPort: *gamePort
             protocol: TCP
-      game-udp:
-        controller: cs2
-        forceRename: cs-agent-game-udp
-        ports:
-          game:
-            port: *gamePort
+          game-udp:
+            port: 30555
             targetPort: *gamePort
             protocol: UDP
       web:
@@ -216,5 +243,15 @@ spec:
         storageClass: miroir-local
         advancedMounts:
           cs2:
+            plugin-sync:
+              - path: /home/steam/cs2-dedicated
             app:
               - path: /home/steam/cs2-dedicated
+      plugin-config:
+        type: configMap
+        name: cs-agent-plugins
+        advancedMounts:
+          cs2:
+            plugin-sync:
+              - path: /config
+                readOnly: true
