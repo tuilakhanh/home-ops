@@ -6,6 +6,6 @@ metadata:
   name: cs-agent-game
 spec:
   endpoints:
-    - dnsName: play.cs2.tuilakhanh.id.vn
+    - dnsName: cs2.tuilakhanh.id.vn
       recordType: CNAME
       targets: ["ip.tuilakhanh.id.vn"]
