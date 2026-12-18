@@ -34,7 +34,7 @@ spec:
               ANYBASELIB_VERSION: 0.9.4
               MENUMANAGER_VERSION: 1.4.1
               PLAYERSETTINGS_VERSION: 0.9.4
-              WEAPONPAINTS_REFRESH_COOLDOWN_SECONDS: "3"
+              WEAPONPAINTS_REFRESH_COOLDOWN_SECONDS: "0"
               WEAPONPAINTS_DB_HOST: cs-agent-mysql
               WEAPONPAINTS_DB_PORT: "3306"
               WEAPONPAINTS_DB_NAME: cs2

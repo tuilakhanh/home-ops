@@ -56,7 +56,7 @@ data:
       "DatabaseUser": "cs2",
       "DatabasePassword": "",
       "DatabaseName": "cs2",
-      "CmdRefreshCooldownSeconds": 3,
+      "CmdRefreshCooldownSeconds": 0,
       "Website": "",
       "MenuType": "selectable",
       "Additional": {
