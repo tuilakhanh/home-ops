@@ -33,12 +33,12 @@ spec:
               CS2_IP: 0.0.0.0
               CS2_PORT: &gamePort 27015
               CS2_LAN: "0"
-              CS2_MAXPLAYERS: "10"
+              CS2_MAXPLAYERS: "11"
               CS2_GAMEALIAS: competitive
               CS2_MAPGROUP: mg_active
               CS2_STARTMAP: de_inferno
               CS2_LOG: "off"
-              TV_ENABLE: "1"
+              TV_ENABLE: "0"
               TV_PORT: &tvPort 27020
               METAMOD_VERSION: 2.0.0.1494
               COUNTERSTRIKESHARP_VERSION: 1.0.381
