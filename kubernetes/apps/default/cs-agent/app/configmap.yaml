@@ -174,7 +174,6 @@ data:
         pre_sh = STEAMAPPDIR / "pre.sh"
         pre_sh.write_text(
             """#!/bin/bash
-    set -euo pipefail
     GAMEINFO="/home/steam/cs2-dedicated/game/csgo/gameinfo.gi"
     if [ -f "$GAMEINFO" ] && ! grep -Eq 'Game[[:space:]]+csgo/addons/metamod' "$GAMEINFO"; then
       tmp="$(mktemp)"
