@@ -1,0 +1,11 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/externaldns.k8s.io/dnsendpoint_v1alpha1.json
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: cs-agent-game
+spec:
+  endpoints:
+    - dnsName: play.cs2.tuilakhanh.id.vn
+      recordType: CNAME
+      targets: ["ip.tuilakhanh.id.vn"]

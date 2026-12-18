@@ -207,6 +207,7 @@ spec:
         forceRename: cs-agent-game
         annotations:
           lbipam.cilium.io/ips: 192.168.1.108
+          external-dns.alpha.kubernetes.io/hostname: play.cs2.tuilakhanh.id.vn
         externalTrafficPolicy: Local
         ports:
           game-tcp:
