@@ -49,25 +49,38 @@ data:
 
   WeaponPaints.json: |
     {
-      "Version": 4,
+      "ConfigVersion": 10,
+      "SkinsLanguage": "en",
       "DatabaseHost": "cs-agent-mysql",
       "DatabasePort": 3306,
       "DatabaseUser": "cs2",
       "DatabasePassword": "",
       "DatabaseName": "cs2",
-      "CmdRefreshCooldownSeconds": 60,
+      "CmdRefreshCooldownSeconds": 3,
+      "Website": "",
+      "MenuType": "selectable",
       "Additional": {
         "KnifeEnabled": true,
+        "GloveEnabled": true,
+        "MusicEnabled": true,
+        "AgentEnabled": true,
         "SkinEnabled": true,
+        "PinsEnabled": true,
         "CommandWpEnabled": true,
         "CommandKillEnabled": true,
-        "CommandKnife": ["hand"],
+        "CommandKnife": ["knife", "hand"],
+        "CommandGlove": ["gloves", "glove"],
+        "CommandMusic": ["music"],
+        "CommandPin": ["pin", "pins", "coin", "coins"],
+        "CommandAgent": ["agents"],
+        "CommandStattrak": ["stattrak", "st"],
         "CommandSkin": ["ws"],
         "CommandSkinSelection": ["skins"],
         "CommandRefresh": ["wp"],
         "CommandKill": ["kill"],
         "GiveRandomKnife": true,
-        "GiveRandomSkins": true
+        "GiveRandomSkin": true,
+        "ShowSkinImage": true
       }
     }
 
