@@ -25,8 +25,27 @@ spec:
               tag: 1.0.3
             command:
               - /bin/bash
-              - /home/steam/scripts/start.sh
+              - -c
+              - |
+                set -euo pipefail
+                cd /home/steam
+                PERSIST_STEAMCMD="/home/steam/cs2-dedicated/.steamcmd"
+                if [ ! -f "$PERSIST_STEAMCMD/steamcmd.sh" ]; then
+                  mkdir -p "$PERSIST_STEAMCMD"
+                  cp -a /home/steam/steamcmd/. "$PERSIST_STEAMCMD/"
+                fi
+                if [ "${SKIP_STEAM_UPDATE:-0}" = "1" ] && [ -x /home/steam/cs2-dedicated/game/cs2.sh ]; then
+                  mkdir -p /tmp/steamcmd-skip
+                  ln -sfn "$PERSIST_STEAMCMD/linux64" /tmp/steamcmd-skip/linux64
+                  printf '#!/bin/sh\necho "Skipping SteamCMD update (SKIP_STEAM_UPDATE=1)"\nexit 0\n' >/tmp/steamcmd-skip/steamcmd.sh
+                  chmod +x /tmp/steamcmd-skip/steamcmd.sh
+                  export STEAMCMDDIR=/tmp/steamcmd-skip
+                else
+                  export STEAMCMDDIR="$PERSIST_STEAMCMD"
+                fi
+                exec /bin/bash /home/steam/scripts/start.sh
             env:
+              SKIP_STEAM_UPDATE: "1"
               CS2_SERVERNAME: DXCSAGENT
               CS2_CHEATS: "0"
               CS2_SERVER_HIBERNATE: "0"
