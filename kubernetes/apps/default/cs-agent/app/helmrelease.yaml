@@ -22,7 +22,7 @@ spec:
           app:
             image:
               repository: ghcr.io/tuilakhanh/cs2
-              tag: 1.0.1
+              tag: 1.0.3
             command:
               - /bin/bash
               - /home/steam/scripts/start.sh
@@ -40,8 +40,8 @@ spec:
               CS2_LOG: "off"
               TV_ENABLE: "1"
               TV_PORT: &tvPort 27020
-              METAMOD_VERSION: 2.0.0.1403
-              COUNTERSTRIKESHARP_VERSION: 1.0.371
+              METAMOD_VERSION: 2.0.0.1494
+              COUNTERSTRIKESHARP_VERSION: 1.0.381
               WEAPONPAINTS_REFRESH_COOLDOWN_SECONDS: "60"
               WEAPONPAINTS_WEBSITE_URL: https://cs2.tuilakhanh.id.vn
               WEAPONPAINTS_DB_HOST: cs-agent-mysql
@@ -192,7 +192,7 @@ spec:
 
     persistence:
       game:
-        size: 80Gi
+        size: 100Gi
         accessMode: ReadWriteOnce
         storageClass: miroir-local
         advancedMounts:
