@@ -21,7 +21,7 @@ spec:
           plugins:
             image:
               repository: ghcr.io/shokoanime/server
-              tag: daily@sha256:bac87336609a7ef31aceb45356e6bce0923a568e46dced5caee4e15d54ab3d14
+              tag: daily@sha256:f1862994571f8e6b818f5a2374716a11d3fa25c7dd1e7ed95cb24d8e6ac2df6b
             command:
               - "cp"
               - "-r"
@@ -35,7 +35,7 @@ spec:
           app:
             image:
               repository: ghcr.io/shokoanime/server
-              tag: daily@sha256:bac87336609a7ef31aceb45356e6bce0923a568e46dced5caee4e15d54ab3d14
+              tag: daily@sha256:f1862994571f8e6b818f5a2374716a11d3fa25c7dd1e7ed95cb24d8e6ac2df6b
             command:
               - "/usr/src/app/build/Shoko.CLI"
             env:
