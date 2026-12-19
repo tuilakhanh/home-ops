@@ -10,7 +10,7 @@ spec:
     spec:
       url: oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg
       ref:
-        tag: 0.29.0
+        tag: 0.30.0
   interval: 1h
   postRenderers:
     - kustomize:
@@ -33,6 +33,10 @@ spec:
                       limits:
                         memory: 512Mi
   values:
+    replicaCount: 2
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
     crds:
       create: true
     monitoring:
