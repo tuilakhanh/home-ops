@@ -10,6 +10,8 @@ spec:
     - ../../../../components/cnpg/app-template
     - ../../../../components/zeroscaler
   dependsOn:
+    - name: intel-gpu-resource-driver
+      namespace: kube-system
     - name: kopiur
       namespace: kopiur-system
     - name: postgres-cluster
