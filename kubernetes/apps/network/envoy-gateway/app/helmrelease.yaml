@@ -17,6 +17,9 @@ spec:
       imageRegistry: mirror.gcr.io
     config:
       envoyGateway:
+        logging:
+          level:
+            default: warn
         provider:
           type: Kubernetes
           kubernetes:
