@@ -171,8 +171,7 @@ spec:
       monzoTemplate:
         enabled: false
       route:
-        # Enabled in Stage 2 once kube-prometheus-stack's alertmanager HTTPRoute is removed
-        enabled: false
+        enabled: true
         hostnames:
           - alertmanager.tuilakhanh.id.vn
         parentRefs:
@@ -279,6 +278,14 @@ spec:
               targetLabel: metrics_path
             - targetLabel: job
               replacement: kubelet
+          metricRelabelConfigs:
+            - action: labeldrop
+              regex: (uid)
+            - action: labeldrop
+              regex: (id|name)
+            - action: drop
+              sourceLabels: [__name__]
+              regex: (rest_client_request_duration_seconds_(bucket|sum|count)|prober_probe_duration_seconds_bucket)
     kubeApiServer:
       vmScrape:
         spec:
@@ -290,6 +297,9 @@ spec:
                   sourceLabels: [__name__, le]
                 - action: drop
                   regex: (apiserver_request_body_size_bytes|apiserver_response_sizes|apiserver_storage_list_duration_seconds|apiserver_watch_cache_initialization_duration_seconds|apiserver_watch_cache_read_wait_seconds|apiserver_watch_events_dispatch_duration_seconds|apiserver_watch_events_sizes|apiserver_watch_list_duration_seconds|etcd_request_duration_seconds)_(bucket|count|sum)
+                  sourceLabels: [__name__]
+                - action: drop
+                  regex: (workqueue_(work|queue)_duration_seconds_bucket|informer_processing_latency_seconds_bucket)
                   sourceLabels: [__name__]
               port: https
               scheme: https
