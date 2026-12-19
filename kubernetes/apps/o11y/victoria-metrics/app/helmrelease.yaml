@@ -1,0 +1,348 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: victoria-metrics
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack
+      ref:
+        tag: 0.100.2
+  interval: 1h
+  valuesFrom:
+    - kind: ConfigMap
+      name: vm-flux-metrics-configmap
+      valuesKey: flux-metrics.yaml
+  values:
+    fullnameOverride: victoria-metrics
+    global:
+      image:
+        registry: quay.io
+      license:
+        acceptEULA: true
+    victoria-metrics-operator:
+      crds:
+        cleanup:
+          enabled: false
+      operator:
+        enable_converter_ownership: true
+    grafana:
+      enabled: false
+    defaultDashboards:
+      dashboards:
+        apiserver:
+          enabled: true
+        k8s-resources-cluster:
+          enabled: true
+        k8s-resources-namespace:
+          enabled: true
+        k8s-resources-node:
+          enabled: true
+        k8s-resources-nodes-overview:
+          enabled: true
+        k8s-resources-pod:
+          enabled: true
+        k8s-resources-workload:
+          enabled: true
+        k8s-resources-workloads-namespace:
+          enabled: true
+        node-cluster-rsrc-use:
+          enabled: true
+        node-rsrc-use:
+          enabled: true
+        nodes:
+          enabled: true
+        persistentvolumesusage:
+          enabled: true
+      grafanaOperator:
+        enabled: true
+        spec:
+          folder: o11y
+          instanceSelector:
+            matchLabels:
+              dashboards: null
+              grafana.internal/instance: grafana
+    defaultRules:
+      rules:
+        RecordingRulesNoData:
+          spec:
+            # The kube-scheduler quantile rules often have no samples
+            expr: sum(vmalert_recording_rules_last_evaluation_samples{group!="kube-scheduler.rules"}) without(id) < 1
+    external:
+      grafana:
+        host: https://grafana.tuilakhanh.id.vn
+        datasource: prometheus
+    alertmanager:
+      config:
+        route:
+          receiver: discord
+          group_by: ["alertname", "job", "cluster"]
+          group_interval: 5m
+          group_wait: 1m
+          repeat_interval: 6h
+          routes:
+            - receiver: blackhole
+              matchers: ['alertname = "Watchdog"']
+            - receiver: blackhole
+              matchers: ['alertname = "InfoInhibitor"']
+            - receiver: discord
+              matchers: ['severity = "critical"']
+        inhibit_rules:
+          - equal: ["alertname", "namespace"]
+            source_matchers: ['severity = "critical"']
+            target_matchers: ['severity = "warning"']
+        receivers:
+          - name: blackhole
+          - name: discord
+            discord_configs:
+              - webhook_url_file: /etc/vm/secrets/vmalertmanager-secret/webhook
+                send_resolved: true
+                title: '[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}'
+                message: |-
+                  {{- $firstFingerprint := (index .Alerts 0).Fingerprint -}}
+                  {{- range .Alerts }}
+
+                  {{- if not (eq .Fingerprint $firstFingerprint) }}
+                  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                  {{- end }}
+
+                  {{- if eq .Labels.severity "critical" }}
+                  🆘 **Severity:** `CRITICAL`
+                  {{- else if eq .Labels.severity "error" }}
+                  🚨 **Severity:** `ERROR`
+                  {{- else if eq .Labels.severity "warning" }}
+                  ⚠️ **Severity:** `WARNING`
+                  {{- else if eq .Labels.severity "info" }}
+                  ℹ️ **Severity:** `INFO`
+                  {{- else }}
+                  📊 **Severity:** `{{ .Labels.severity }}`
+                  {{- end }}
+
+                  {{- if ne .Annotations.description "" }}
+                  📝 **Description:**
+                  ```
+                  {{ .Annotations.description }}
+                  ```
+                  {{- else if ne .Annotations.summary "" }}
+                  📋 **Summary:**
+                  ```
+                  {{ .Annotations.summary }}
+                  ```
+                  {{- else if ne .Annotations.message "" }}
+                  💬 **Message:**
+                  ```
+                  {{ .Annotations.message }}
+                  ```
+                  {{- else }}
+                  🔔 Alert has been triggered
+                  {{- end -}}
+
+                  **Alert Details:**
+                  {{- if .Labels.node }}
+                  Node: `{{ .Labels.node }}`
+                  {{- end }}
+                  {{- if .Labels.namespace }}
+                  Namespace: `{{ .Labels.namespace }}`
+                  {{- end }}
+                  {{- if .Labels.pod }}
+                  Pod: `{{ .Labels.pod }}`
+                  {{- end }}
+                  {{- if .Labels.job }}
+                  Job: `{{ .Labels.job }}`
+                  {{- end }}
+                  {{- if .Labels.instance }}
+                  Instance: `{{ .Labels.instance }}`
+                  {{- end }}
+
+                  ⏰ **Timeline:**
+                  {{- if eq .Status "firing" }}
+                  🔥 Started: <t:{{ .StartsAt.Unix }}:F> (<t:{{ .StartsAt.Unix }}:R>)
+                  {{- else }}
+                  ✅ Resolved: <t:{{ .EndsAt.Unix }}:F> (<t:{{ .EndsAt.Unix }}:R>)
+                  🕐 Duration: {{ .StartsAt | since | humanizeDuration }}
+                  {{- end }}
+
+                  [Link]({{ .GeneratorURL }})
+
+                  {{- end }}
+      monzoTemplate:
+        enabled: false
+      route:
+        # Enabled in Stage 2 once kube-prometheus-stack's alertmanager HTTPRoute is removed
+        enabled: false
+        hostnames:
+          - alertmanager.tuilakhanh.id.vn
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+      spec:
+        externalURL: https://alertmanager.tuilakhanh.id.vn
+        selectAllByDefault: false
+        image:
+          repository: prometheus/alertmanager
+        secrets:
+          - vmalertmanager-secret
+        storage:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: miroir-local
+              resources:
+                requests:
+                  storage: 1Gi
+    vmagent:
+      spec:
+        extraArgs:
+          # Hides dropped targets and pre-relabel labels on the targets page
+          promscrape.dropOriginalLabels: "true"
+          # kube-apiserver serves large metrics payloads close to the 16 MiB default
+          promscrape.maxScrapeSize: 32MiB
+        # Clamp the intervals that other charts set on their monitors to the 20s default
+        maxScrapeInterval: 20s
+        minScrapeInterval: 20s
+        # A CPU request stops the operator from adding its default CPU limit
+        resources:
+          requests:
+            cpu: 50m
+          limits:
+            memory: 1Gi
+        useStrictSecurity: true
+    vmsingle:
+      route:
+        enabled: true
+        hostnames:
+          - vmsingle.tuilakhanh.id.vn
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+      spec:
+        resources:
+          requests:
+            cpu: 100m
+          limits:
+            memory: 2Gi
+        retentionPeriod: 90d
+        storage:
+          storageClassName: miroir-local
+          resources:
+            requests:
+              storage: 30Gi
+        useStrictSecurity: true
+    vlsingle:
+      enabled: true
+      route:
+        enabled: true
+        hostnames:
+          - vlogs.tuilakhanh.id.vn
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+      spec:
+        resources:
+          requests:
+            cpu: 50m
+          limits:
+            memory: 1Gi
+        retentionMaxDiskSpaceUsageBytes: 18GiB
+        retentionPeriod: 30d
+        storage:
+          storageClassName: miroir-local
+          resources:
+            requests:
+              storage: 20Gi
+    vlagent:
+      enabled: true
+      spec:
+        k8sCollector:
+          decolorizeFields:
+            - _msg
+          streamFields:
+            - kubernetes.pod_name
+            - kubernetes.pod_namespace
+            - kubernetes.container_name
+            - kubernetes.pod_labels.app.kubernetes.io/name
+        remoteWriteSettings:
+          maxDiskUsagePerURL: 2GB
+    kube-state-metrics:
+      metricLabelsAllowlist:
+        - pods=[*]
+        - deployments=[*]
+        - persistentvolumeclaims=[*]
+    kubelet:
+      vmScrape:
+        spec:
+          # This list replaces the chart's rules, which also copy every node label onto each series
+          relabelConfigs:
+            - sourceLabels: [__metrics_path__]
+              targetLabel: metrics_path
+            - targetLabel: job
+              replacement: kubelet
+    kubeApiServer:
+      vmScrape:
+        spec:
+          endpoints:
+            - bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+              metricRelabelConfigs:
+                - action: drop
+                  regex: (etcd_request|apiserver_request_slo|apiserver_request_sli|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?
+                  sourceLabels: [__name__, le]
+                - action: drop
+                  regex: (apiserver_request_body_size_bytes|apiserver_response_sizes|apiserver_storage_list_duration_seconds|apiserver_watch_cache_initialization_duration_seconds|apiserver_watch_cache_read_wait_seconds|apiserver_watch_events_dispatch_duration_seconds|apiserver_watch_events_sizes|apiserver_watch_list_duration_seconds|etcd_request_duration_seconds)_(bucket|count|sum)
+                  sourceLabels: [__name__]
+              port: https
+              scheme: https
+              tlsConfig:
+                caFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                serverName: kubernetes
+    kubeControllerManager:
+      vmScrape:
+        spec:
+          endpoints:
+            - bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+              port: http-metrics
+              scheme: https
+              tlsConfig:
+                insecureSkipVerify: true
+    kubeEtcd:
+      service:
+        port: 2381
+        targetPort: 2381
+        selector:
+          component: kube-apiserver # etcd runs on control plane nodes
+      vmScrape:
+        spec:
+          endpoints:
+            - port: http-metrics
+              scheme: http
+    kubeScheduler:
+      vmScrape:
+        spec:
+          endpoints:
+            - bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+              port: http-metrics
+              scheme: https
+              tlsConfig:
+                insecureSkipVerify: true
+    extraRules:
+      dockerhub-rules:
+        groups:
+          - name: dockerhub
+            rules:
+              - alert: DockerhubRateLimitRisk
+                annotations:
+                  summary: There are {{ $value }} containers pulling from Dockerhub. This may lead to rate limiting.
+                expr: count(time() - container_last_seen{image=~"(docker.io).*",container!=""} < 30) > 100
+                labels:
+                  severity: critical
+      oom-rules:
+        groups:
+          - name: oom
+            rules:
+              - alert: OomKilled
+                annotations:
+                  summary: Container {{ $labels.container }} in pod {{ $labels.namespace }}/{{ $labels.pod }} has been OOMKilled {{ $value }} times in the last 10 minutes.
+                expr: (kube_pod_container_status_restarts_total - kube_pod_container_status_restarts_total offset 10m >= 1) and ignoring (reason) min_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[10m]) == 1
+                labels:
+                  severity: critical
