@@ -27,7 +27,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: immich
-    namespace: flux-system
   targetNamespace: media
   timeout: 10m
   wait: false

@@ -17,7 +17,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: sws
-    namespace: flux-system
   targetNamespace: default
   timeout: 5m
   wait: false

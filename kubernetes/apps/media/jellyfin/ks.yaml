@@ -28,7 +28,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: jellyfin
-    namespace: flux-system
   targetNamespace: media
   timeout: 5m
   wait: false

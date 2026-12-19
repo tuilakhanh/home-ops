@@ -21,7 +21,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: adguard-home
-    namespace: flux-system
   targetNamespace: network
   timeout: 5m
   wait: false

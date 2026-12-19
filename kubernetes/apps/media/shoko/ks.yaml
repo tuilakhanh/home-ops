@@ -23,7 +23,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: shoko
-    namespace: flux-system
   targetNamespace: media
   timeout: 5m
   wait: false

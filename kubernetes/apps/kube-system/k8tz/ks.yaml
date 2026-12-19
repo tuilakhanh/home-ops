@@ -14,5 +14,4 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: k8tz
-    namespace: flux-system
   targetNamespace: kube-system

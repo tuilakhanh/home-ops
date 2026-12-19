@@ -12,7 +12,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: k8s-gateway
-    namespace: flux-system
   targetNamespace: network
   timeout: 5m
   wait: false

@@ -13,5 +13,4 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: kromgo
-    namespace: flux-system
   wait: false

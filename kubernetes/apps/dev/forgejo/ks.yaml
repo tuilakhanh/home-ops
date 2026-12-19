@@ -27,7 +27,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: forgejo
-    namespace: flux-system
   targetNamespace: dev
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -41,5 +40,4 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: forgejo
-    namespace: flux-system
   targetNamespace: dev

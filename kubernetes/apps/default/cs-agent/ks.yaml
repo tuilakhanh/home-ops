@@ -14,7 +14,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cs-agent
-    namespace: flux-system
   targetNamespace: default
   timeout: 10m
   wait: false
@@ -44,7 +43,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cs-agent
-    namespace: flux-system
   targetNamespace: default
   timeout: 10m
   wait: true

@@ -26,7 +26,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: hermes
-    namespace: flux-system
   targetNamespace: ai
   timeout: 10m
   wait: false

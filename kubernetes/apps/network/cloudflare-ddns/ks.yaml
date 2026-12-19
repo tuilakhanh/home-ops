@@ -13,7 +13,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cloudflare-ddns
-    namespace: flux-system
   targetNamespace: network
   timeout: 5m
   wait: false

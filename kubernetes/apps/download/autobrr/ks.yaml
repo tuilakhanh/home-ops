@@ -21,7 +21,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: autobrr
-    namespace: flux-system
   targetNamespace: download
   timeout: 5m
   wait: false

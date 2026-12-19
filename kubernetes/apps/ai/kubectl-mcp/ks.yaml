@@ -11,7 +11,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: kubectl-mcp
-    namespace: flux-system
   targetNamespace: ai
   timeout: 5m
   wait: false

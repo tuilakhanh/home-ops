@@ -11,7 +11,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cloudnative-pg
-    namespace: flux-system
   targetNamespace: database
   wait: false
 ---
@@ -27,7 +26,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cloudnative-pg
-    namespace: flux-system
   targetNamespace: database
   wait: true
 ---
@@ -53,7 +51,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cloudnative-pg
-    namespace: flux-system
   targetNamespace: &namespace database
   healthChecks:
     - apiVersion: &postgresVersion postgresql.cnpg.io/v1

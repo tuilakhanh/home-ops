@@ -24,7 +24,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cliproxyapi
-    namespace: flux-system
   targetNamespace: ai
   timeout: 10m
   wait: false

@@ -11,5 +11,4 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: forgejo-runner
-    namespace: flux-system
   targetNamespace: forgejo-runner

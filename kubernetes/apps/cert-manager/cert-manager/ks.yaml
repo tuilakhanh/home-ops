@@ -27,7 +27,6 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cert-manager
-    namespace: flux-system
   timeout: 5m
   targetNamespace: cert-manager
 ---
@@ -43,6 +42,5 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: cert-manager
-    namespace: flux-system
   timeout: 5m
   targetNamespace: cert-manager
