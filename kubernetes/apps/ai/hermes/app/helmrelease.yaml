@@ -97,7 +97,7 @@ spec:
           runtime-identity:
             image: &image
               repository: docker.io/nousresearch/hermes-agent
-              tag: v0.23.5@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+              tag: v1.0.8@sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0
             command:
               - /bin/sh
               - -ec
