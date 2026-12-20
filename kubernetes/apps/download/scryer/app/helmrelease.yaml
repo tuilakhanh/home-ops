@@ -44,6 +44,7 @@ spec:
               SCRYER_RATE_LIMIT_TRUSTED_PROXY_IPS: 10.69.0.0/16
               SCRYER_MOVIES_PATH: /mnt/disk/media/movies
               SCRYER_SERIES_PATH: /mnt/disk/media/tvs
+              SCRYER_ANIME_PATH: /mnt/disk/media/anime
             probes:
               liveness:
                 enabled: true
