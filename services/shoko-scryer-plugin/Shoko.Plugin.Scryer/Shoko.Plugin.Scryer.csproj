@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AssemblyName>Shoko.Plugin.Scryer</AssemblyName>
+    <RootNamespace>Shoko.Plugin.Scryer</RootNamespace>
+    <Version>0.1.0</Version>
+    <Authors>tuilakhanh</Authors>
+    <Description>Shoko v6 release info provider resolving unrecognized anime files via Scryer GraphQL Multi-ID metadata (AniDB, TMDB, TVDB).</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Shoko.Abstractions" Version="6.0.1" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>
