@@ -2,8 +2,11 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using Shoko.Abstractions.Exceptions;
 using Shoko.Abstractions.Metadata;
 using Shoko.Abstractions.Metadata.Anidb;
+using Shoko.Abstractions.Metadata.Anidb.Enums;
+using Shoko.Abstractions.Metadata.Anidb.Services;
 using Shoko.Abstractions.Metadata.CrossReferences;
 using Shoko.Abstractions.Metadata.Enums;
 using Shoko.Abstractions.Metadata.Services;
@@ -21,9 +24,16 @@ public sealed record ResolutionOutcome(
 public sealed partial class ScryerReleaseResolver
 {
     private readonly IMetadataService _metadataService;
-    private readonly IMetadataRefreshService _refreshService;
+    private readonly IAnidbService _anidbService;
     private readonly ILogger<ScryerReleaseResolver> _logger;
     private readonly ConcurrentDictionary<int, DateTimeOffset> _refreshCooldowns = new();
+    private readonly ConcurrentDictionary<int, Task<RefreshAttemptResult>> _inFlightRefreshes = new();
+    private readonly object _cooldownLock = new();
+
+    private const AnidbRefreshMethod MissingAnidbRefreshMethod =
+        AnidbRefreshMethod.Default | AnidbRefreshMethod.PreferCacheOverRemote;
+
+    private sealed record RefreshAttemptResult(IAnidbAnime? Anime, bool HttpBanned, bool Failed);
 
     private static MetadataSource? TryGetTvdbSource()
     {
@@ -39,11 +49,11 @@ public sealed partial class ScryerReleaseResolver
 
     public ScryerReleaseResolver(
         IMetadataService metadataService,
-        IMetadataRefreshService refreshService,
+        IAnidbService anidbService,
         ILogger<ScryerReleaseResolver> logger)
     {
         _metadataService = metadataService;
-        _refreshService = refreshService;
+        _anidbService = anidbService;
         _logger = logger;
     }
 
@@ -107,7 +117,26 @@ public sealed partial class ScryerReleaseResolver
         if (scryerFile.AnidbIds.Count == 0)
             return (null, false, "Scryer title has no AniDB IDs and no Shoko TMDB episode cross-reference");
 
+        var loadedSeries = new Dictionary<int, ISeries>();
         var missingAnidbIds = new List<int>();
+
+        foreach (var anidbId in scryerFile.AnidbIds)
+        {
+            var seriesGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, anidbId.ToString(CultureInfo.InvariantCulture));
+            var series = _metadataService.GetSeries(seriesGuid);
+            if (series is null)
+                missingAnidbIds.Add(anidbId);
+            else
+                loadedSeries[anidbId] = series;
+        }
+
+        string? refreshHoldReason = null;
+        if (missingAnidbIds.Count > 0)
+        {
+            refreshHoldReason = await FetchMissingAnidbSeriesAsync(missingAnidbIds, loadedSeries, settings, ct);
+            missingAnidbIds.RemoveAll(loadedSeries.ContainsKey);
+        }
+
         var tmdbMatches = new List<(int AnimeId, int EpId)>();
         var tvdbMatches = new List<(int AnimeId, int EpId)>();
         var titleDateMatches = new List<(int AnimeId, int EpId)>();
@@ -119,15 +148,14 @@ public sealed partial class ScryerReleaseResolver
 
         foreach (var anidbId in scryerFile.AnidbIds)
         {
-            var seriesGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, anidbId.ToString(CultureInfo.InvariantCulture));
-            var series = _metadataService.GetSeries(seriesGuid);
-            if (series is null)
-            {
-                missingAnidbIds.Add(anidbId);
+            if (!loadedSeries.TryGetValue(anidbId, out var series))
                 continue;
-            }
 
-            foreach (var candidate in series.Episodes)
+            IEnumerable<IEpisode> episodes = series is IAnidbAnime anidbAnime && anidbAnime.Episodes is not null
+                ? anidbAnime.Episodes
+                : series.Episodes ?? [];
+
+            foreach (var candidate in episodes)
             {
                 if (candidate is not IAnidbEpisode anidbEp)
                     continue;
@@ -202,10 +230,8 @@ public sealed partial class ScryerReleaseResolver
 
         if (missingAnidbIds.Count > 0)
         {
-            var queuedAny = await QueueMissingAnidbRefreshesAsync(missingAnidbIds, settings, ct);
-            return (null, true, queuedAny
-                ? $"queued AniDB metadata refresh for [{string.Join(",", missingAnidbIds)}]"
-                : $"waiting for AniDB metadata [{string.Join(",", missingAnidbIds)}] (refresh cooldown active)");
+            var idsText = string.Join(",", missingAnidbIds);
+            return (null, true, refreshHoldReason ?? $"waiting for AniDB metadata [{idsText}]");
         }
 
         var distinctTitleDate = titleDateMatches.Distinct().ToList();
@@ -239,33 +265,121 @@ public sealed partial class ScryerReleaseResolver
         return !xrefs.Any(x => x.ProviderID is { } pid && pid.TryGetNumericID<int>(out var id) && id == scryerTmdbEpisodeId.Value);
     }
 
-    private async Task<bool> QueueMissingAnidbRefreshesAsync(IReadOnlyList<int> missingAnidbIds, ScryerSettings settings, CancellationToken ct)
+    private async Task<string> FetchMissingAnidbSeriesAsync(
+        IReadOnlyList<int> missingAnidbIds,
+        Dictionary<int, ISeries> loadedSeries,
+        ScryerSettings settings,
+        CancellationToken ct)
     {
+        var idsText = string.Join(",", missingAnidbIds);
         if (!settings.AutoRefreshMissingAnidb || settings.DryRun)
-            return false;
+            return $"waiting for AniDB metadata [{idsText}] (auto-refresh disabled or dry-run)";
 
         var now = DateTimeOffset.UtcNow;
-        var queued = false;
+        var banned = false;
+        var failed = false;
+        var deferred = false;
+        var cooldownActive = false;
+
         foreach (var anidbId in missingAnidbIds)
         {
-            if (_refreshCooldowns.TryGetValue(anidbId, out var nextAllowed) && nextAllowed > now)
-                continue;
+            ct.ThrowIfCancellationRequested();
 
-            _refreshCooldowns[anidbId] = now.AddHours(1);
-            var guid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, anidbId.ToString(CultureInfo.InvariantCulture));
-            try
+            Task<RefreshAttemptResult> task;
+            TaskCompletionSource<RefreshAttemptResult>? ownerTcs = null;
+            lock (_cooldownLock)
             {
-                await _refreshService.RefreshEntry(guid, force: false, options: null, immediate: false, prioritize: false, cancellationToken: ct);
-                _logger.LogInformation("Queued missing AniDB metadata refresh for anime {AnidbId} (1h cooldown).", anidbId);
-                queued = true;
+                if (_inFlightRefreshes.TryGetValue(anidbId, out var existing))
+                {
+                    task = existing;
+                }
+                else if (_refreshCooldowns.TryGetValue(anidbId, out var nextAllowed) && nextAllowed > now)
+                {
+                    cooldownActive = true;
+                    continue;
+                }
+                else
+                {
+                    ownerTcs = new TaskCompletionSource<RefreshAttemptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    task = ownerTcs.Task;
+                    _inFlightRefreshes[anidbId] = task;
+                }
             }
-            catch (Exception ex)
+
+            if (ownerTcs is not null)
+                _ = RunSingleflightRefreshAsync(anidbId, ownerTcs);
+
+            var result = await task.WaitAsync(ct);
+            var seriesGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, anidbId.ToString(CultureInfo.InvariantCulture));
+            var refreshedSeries = _metadataService.GetSeries(seriesGuid) ?? result.Anime;
+            if (refreshedSeries is not null)
             {
-                _logger.LogWarning(ex, "Failed to queue AniDB metadata refresh for anime {AnidbId}.", anidbId);
+                loadedSeries[anidbId] = refreshedSeries;
+                continue;
             }
+
+            if (result.HttpBanned)
+                banned = true;
+            else if (result.Failed)
+                failed = true;
+            else
+                deferred = true;
         }
 
-        return queued;
+        var stillMissing = missingAnidbIds.Where(id => !loadedSeries.ContainsKey(id)).ToList();
+        if (stillMissing.Count == 0)
+            return string.Empty;
+
+        var stillMissingText = string.Join(",", stillMissing);
+        if (banned)
+            return $"waiting for AniDB metadata [{stillMissingText}] (AniDB HTTP ban active)";
+        if (deferred)
+            return $"deferred AniDB metadata refresh for [{stillMissingText}]";
+        if (failed)
+            return $"failed to refresh AniDB metadata for [{stillMissingText}]";
+        if (cooldownActive)
+            return $"waiting for AniDB metadata [{stillMissingText}] (refresh cooldown active)";
+        return $"waiting for AniDB metadata [{stillMissingText}]";
+    }
+
+    private async Task RunSingleflightRefreshAsync(int anidbId, TaskCompletionSource<RefreshAttemptResult> tcs)
+    {
+        RefreshAttemptResult result;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            _logger.LogInformation("Fetching missing AniDB metadata for anime {AnidbId} via IAnidbService...", anidbId);
+            var anime = await _anidbService.RefreshAnimeByID(anidbId, MissingAnidbRefreshMethod, cts.Token);
+            if (anime is not null)
+            {
+                _logger.LogInformation("Fetched AniDB metadata for anime {AnidbId} ({Title}).", anidbId, anime.Title);
+                result = new RefreshAttemptResult(anime, HttpBanned: false, Failed: false);
+            }
+            else
+            {
+                lock (_cooldownLock)
+                    _refreshCooldowns[anidbId] = DateTimeOffset.UtcNow.AddHours(1);
+                _logger.LogWarning("AniDB metadata refresh for anime {AnidbId} returned null (deferred or unavailable; 1h cooldown).", anidbId);
+                result = new RefreshAttemptResult(null, HttpBanned: false, Failed: false);
+            }
+        }
+        catch (AnidbHttpBannedException ex)
+        {
+            _logger.LogWarning(ex, "AniDB HTTP ban prevented refreshing metadata for anime {AnidbId}.", anidbId);
+            result = new RefreshAttemptResult(null, HttpBanned: true, Failed: false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to refresh AniDB metadata for anime {AnidbId}.", anidbId);
+            result = new RefreshAttemptResult(null, HttpBanned: false, Failed: true);
+        }
+        finally
+        {
+            lock (_cooldownLock)
+                _inFlightRefreshes.TryRemove(anidbId, out _);
+        }
+
+        tcs.TrySetResult(result);
     }
 
     private static bool EpisodeHasNormalizedTitle(IEpisode ep, string expectedNorm)
