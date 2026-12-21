@@ -35,10 +35,7 @@ spec:
                   app.kubernetes.io/name: scryer
               - matchLabels:
                   k8s:io.kubernetes.pod.namespace: download
-                  app.kubernetes.io/name: sonarr-anime
-              - matchLabels:
-                  k8s:io.kubernetes.pod.namespace: download
-                  app.kubernetes.io/name: qbittorrent
+                  app.kubernetes.io/name: qui
               - matchLabels:
                   k8s:io.kubernetes.pod.namespace: media
                   app.kubernetes.io/name: shoko
@@ -63,10 +60,7 @@ spec:
                   app.kubernetes.io/name: scryer
               - matchLabels:
                   k8s:io.kubernetes.pod.namespace: download
-                  app.kubernetes.io/name: sonarr-anime
-              - matchLabels:
-                  k8s:io.kubernetes.pod.namespace: download
-                  app.kubernetes.io/name: qbittorrent
+                  app.kubernetes.io/name: qui
             toPorts:
               - ports:
                   - port: "8080"
