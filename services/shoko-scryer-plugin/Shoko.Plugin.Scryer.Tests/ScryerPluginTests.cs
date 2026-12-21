@@ -226,6 +226,76 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2ResolvesStandaloneOvaSpecialAndMultiAnidbEpNumByAirDate()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        var tvEp4 = new Mock<IAnidbEpisode>();
+        tvEp4.SetupGet(e => e.AnidbAnimeID).Returns(8229);
+        tvEp4.SetupGet(e => e.AnidbID).Returns(131601);
+        tvEp4.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        tvEp4.SetupGet(e => e.EpisodeNumber).Returns(4);
+        tvEp4.SetupGet(e => e.Title).Returns("The Seraphim Yet Unsung");
+        tvEp4.SetupGet(e => e.Titles).Returns([]);
+        tvEp4.SetupGet(e => e.AirDate).Returns(new DateOnly(2011, 7, 30));
+
+        var tvSeries = new Mock<IAnidbAnime>();
+        tvSeries.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        tvSeries.SetupGet(s => s.Episodes).Returns([tvEp4.Object]);
+        tvSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        tvSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([tvEp4.Object]);
+
+        var ovaEp1 = new Mock<IAnidbEpisode>();
+        ovaEp1.SetupGet(e => e.AnidbAnimeID).Returns(8481);
+        ovaEp1.SetupGet(e => e.AnidbID).Returns(135221);
+        ovaEp1.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ovaEp1.SetupGet(e => e.EpisodeNumber).Returns(1);
+        ovaEp1.SetupGet(e => e.Title).Returns("OVA");
+        ovaEp1.SetupGet(e => e.Titles).Returns([]);
+        ovaEp1.SetupGet(e => e.AirDate).Returns(new DateOnly(2011, 12, 5));
+
+        var ovaSeries = new Mock<IAnidbAnime>();
+        ovaSeries.SetupGet(s => s.Type).Returns(AnimeType.OVA);
+        ovaSeries.SetupGet(s => s.Episodes).Returns([ovaEp1.Object]);
+        ovaSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.OVA);
+        ovaSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([ovaEp1.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "8229")))
+            .Returns(tvSeries.Object);
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "8481")))
+            .Returns(ovaSeries.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        var s01e04 = new ScryerMatchedFile(
+            "t1", "A Dark Rabbit Has Seven Lives", 2011, "mf4", "/mnt/disk/media/anime/Dark/Season 01/e04.mkv", 100, "720p", "BluRay", "YamiSora",
+            [8229, 8481], "249874", 45203,
+            [new ScryerEpisodeMatch("e4", 1, 4, 4, "The Tenma Yet Unsung", "2011-07-30", null, null)]);
+
+        var s00e01 = new ScryerMatchedFile(
+            "t1", "A Dark Rabbit Has Seven Lives", 2011, "mf0", "/mnt/disk/media/anime/Dark/Specials/s00e01.mkv", 100, "480p", "DVD", "YamiSora",
+            [8229, 8481], "249874", 45203,
+            [new ScryerEpisodeMatch("e0", 0, 1, 13, "[OVA] [Episode 13] Mind Transfer on the School Attendance Day", "2011-12-05", null, null)]);
+
+        var r4 = await resolver.ResolveAsync(s01e04, new ScryerSettings(), CancellationToken.None);
+        var r0 = await resolver.ResolveAsync(s00e01, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(r4.Matches);
+        Assert.Equal(8229, r4.Matches[0].AnidbAnimeId);
+        Assert.Equal(131601, r4.Matches[0].AnidbEpisodeId);
+        Assert.Equal("epnum-airdate", r4.Matches[0].Method);
+
+        Assert.Single(r0.Matches);
+        Assert.Equal(8481, r0.Matches[0].AnidbAnimeId);
+        Assert.Equal(135221, r0.Matches[0].AnidbEpisodeId);
+        Assert.Equal("special-airdate", r0.Matches[0].Method);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([
