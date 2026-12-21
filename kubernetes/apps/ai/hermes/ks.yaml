@@ -20,8 +20,8 @@ spec:
       KOPIUR_CLAIM: data
       KOPIUR_ON_MISSING_SNAPSHOT: Continue
       KOPIUR_CAPACITY: 50Gi
-      KOPIUR_PUID: "10000"
-      KOPIUR_PGID: "10000"
+      KOPIUR_PUID: "1000"
+      KOPIUR_PGID: "1000"
   prune: true
   sourceRef:
     kind: ExternalArtifact
