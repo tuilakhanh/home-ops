@@ -297,9 +297,12 @@ public sealed partial class ScryerReleaseResolver
 
                 var epId = anidbEp.AnidbID;
                 var animeId = anidbEp.AnidbAnimeID;
-                var dateOk = parsedAirDate is not null
-                    && anidbEp.AirDate is not null
-                    && Math.Abs(anidbEp.AirDate.Value.DayNumber - parsedAirDate.Value.DayNumber) <= 1;
+                int? airDateDiffDays = parsedAirDate is not null && anidbEp.AirDate is not null
+                    ? Math.Abs(anidbEp.AirDate.Value.DayNumber - parsedAirDate.Value.DayNumber)
+                    : null;
+                var strictDateOk = airDateDiffDays is <= 1;
+                var epNumDateOk = airDateDiffDays is <= 3;
+                var titleDateOk = airDateDiffDays is <= 7;
                 var titleOk = !string.IsNullOrEmpty(normTitle) && EpisodeHasNormalizedTitle(anidbEp, normTitle);
 
                 // 2a: TMDB episode ID cross-ref on the AniDB episode.
@@ -327,14 +330,14 @@ public sealed partial class ScryerReleaseResolver
                 var noConflicts = !HasConflictingTvdb(epId, ep.TvdbEpisodeId)
                     && !HasConflictingTmdb(epId, ep.TmdbEpisodeId);
 
-                // 2c: Exact normalized title + air date match (regular episodes and specials/OVAs).
-                if (dateOk && titleOk && noConflicts)
+                // 2c: Exact normalized title + air date match (±7 days handles BD/OVA street-date & preview skew).
+                if (titleDateOk && titleOk && noConflicts)
                     titleDateMatches.Add((animeId, epId));
 
-                // 2d: Regular episode number + air date match across all candidate AniDB IDs (handles TV+OVA & multi-season sets).
+                // 2d: Regular episode number + air date match (±3 days absorbs OVA/BD release-date skew without colliding with weekly ±7d episodes).
                 if (wantRegular
                     && anidbEp.EpisodeNumber == ep.EpisodeNumber
-                    && dateOk
+                    && epNumDateOk
                     && noConflicts)
                 {
                     epNumDateMatches.Add((animeId, epId));
@@ -345,7 +348,7 @@ public sealed partial class ScryerReleaseResolver
                     && allowSingleAnidbFallback
                     && ep.SeasonNumber == 1
                     && anidbEp.EpisodeNumber == ep.EpisodeNumber
-                    && (dateOk || titleOk)
+                    && (epNumDateOk || titleOk)
                     && noConflicts)
                 {
                     singleSeasonMatches.Add((animeId, epId));
@@ -356,7 +359,7 @@ public sealed partial class ScryerReleaseResolver
                     || (isStandaloneNonTv && anidbEp.Type == EpisodeType.Episode);
                 if (!wantRegular
                     && isSpecialOrStandaloneEp
-                    && dateOk
+                    && strictDateOk
                     && noConflicts)
                 {
                     specialAirDateMatches.Add((animeId, epId));

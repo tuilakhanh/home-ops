@@ -448,6 +448,77 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2HandlesOvaReleaseDateSkewWithinThreeDaysAndTitleWithinSevenDays()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        var ep9 = new Mock<IAnidbEpisode>();
+        ep9.SetupGet(e => e.AnidbAnimeID).Returns(15126);
+        ep9.SetupGet(e => e.AnidbID).Returns(222101);
+        ep9.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ep9.SetupGet(e => e.EpisodeNumber).Returns(9);
+        ep9.SetupGet(e => e.Title).Returns("Resurrection of Vampire Princess III");
+        ep9.SetupGet(e => e.Titles).Returns([]);
+        ep9.SetupGet(e => e.AirDate).Returns(new DateOnly(2021, 3, 26));
+
+        var ep10 = new Mock<IAnidbEpisode>();
+        ep10.SetupGet(e => e.AnidbAnimeID).Returns(15126);
+        ep10.SetupGet(e => e.AnidbID).Returns(222102);
+        ep10.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ep10.SetupGet(e => e.EpisodeNumber).Returns(10);
+        ep10.SetupGet(e => e.Title).Returns("Seize the Twelve Beast Vassals I");
+        ep10.SetupGet(e => e.Titles).Returns([]);
+        ep10.SetupGet(e => e.AirDate).Returns(new DateOnly(2021, 3, 26));
+
+        var s4 = new Mock<IAnidbAnime>();
+        s4.SetupGet(s => s.Type).Returns(AnimeType.OVA);
+        s4.SetupGet(s => s.Episodes).Returns([ep9.Object, ep10.Object]);
+        s4.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.OVA);
+        s4.As<ISeries>().SetupGet(s => s.Episodes).Returns([ep9.Object, ep10.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "15126")))
+            .Returns(s4.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        // S04E09: TVDB wording differs ("Reunion" vs "Resurrection") and airDate is 2 days earlier (2021-03-24 vs 2021-03-26).
+        var file9 = new ScryerMatchedFile(
+            "t1", "Strike the Blood", 2013, "mf9", "/mnt/disk/media/anime/Strike the Blood/Season 04/S04E09.mkv", 100, "1080p", "BluRay", "CFS",
+            [15126], "272129", 61440,
+            [new ScryerEpisodeMatch("e9", 4, 9, 51, "Reunion of Vampire Princess III", "2021-03-24", null, null)]);
+
+        // S04E10: exact title + 2-day airDate diff.
+        var file10 = new ScryerMatchedFile(
+            "t1", "Strike the Blood", 2013, "mf10", "/mnt/disk/media/anime/Strike the Blood/Season 04/S04E10.mkv", 100, "1080p", "BluRay", "CFS",
+            [15126], "272129", 61440,
+            [new ScryerEpisodeMatch("e10", 4, 10, 52, "Seize the Twelve Beast Vassals I", "2021-03-24", null, null)]);
+
+        // Negative guard: 5-day airDate diff with non-matching title must NOT match epnum-airdate.
+        var fileTooFar = new ScryerMatchedFile(
+            "t1", "Strike the Blood", 2013, "mf9b", "/mnt/disk/media/anime/Strike the Blood/Season 04/S04E09b.mkv", 100, "1080p", "BluRay", "CFS",
+            [15126], "272129", 61440,
+            [new ScryerEpisodeMatch("e9b", 4, 9, 51, "Reunion of Vampire Princess III", "2021-03-21", null, null)]);
+
+        var r9 = await resolver.ResolveAsync(file9, new ScryerSettings(), CancellationToken.None);
+        var r10 = await resolver.ResolveAsync(file10, new ScryerSettings(), CancellationToken.None);
+        var rFar = await resolver.ResolveAsync(fileTooFar, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(r9.Matches);
+        Assert.Equal(222101, r9.Matches[0].AnidbEpisodeId);
+        Assert.Equal("epnum-airdate", r9.Matches[0].Method);
+
+        Assert.Single(r10.Matches);
+        Assert.Equal(222102, r10.Matches[0].AnidbEpisodeId);
+        Assert.Equal("title-airdate", r10.Matches[0].Method);
+
+        Assert.Empty(rFar.Matches);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([
