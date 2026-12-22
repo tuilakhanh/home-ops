@@ -33,7 +33,17 @@ public sealed partial class ScryerReleaseResolver
     private const AnidbRefreshMethod MissingAnidbRefreshMethod =
         AnidbRefreshMethod.Default | AnidbRefreshMethod.PreferCacheOverRemote;
 
+    private const int MaxRelatedAutoRefresh = 5;
+
     private sealed record RefreshAttemptResult(IAnidbAnime? Anime, bool HttpBanned, bool Failed);
+
+    private sealed record CandidateScanResult(
+        List<(int AnimeId, int EpId)> TmdbMatches,
+        List<(int AnimeId, int EpId)> TvdbMatches,
+        List<(int AnimeId, int EpId)> TitleDateMatches,
+        List<(int AnimeId, int EpId)> EpNumDateMatches,
+        List<(int AnimeId, int EpId)> SingleSeasonMatches,
+        List<(int AnimeId, int EpId)> SpecialAirDateMatches);
 
     private static MetadataSource? TryGetTvdbSource()
     {
@@ -137,6 +147,121 @@ public sealed partial class ScryerReleaseResolver
             missingAnidbIds.RemoveAll(loadedSeries.ContainsKey);
         }
 
+        var primaryScan = ScanCandidateSeries(
+            scryerFile.AnidbIds.Where(loadedSeries.ContainsKey).Select(id => loadedSeries[id]),
+            ep,
+            allowSingleAnidbFallback: scryerFile.AnidbIds.Count == 1);
+
+        // Only accept a match when unambiguous AND no AniDB series was missing (unless exact ID matched).
+        if (TryPickExactIdMatch(primaryScan, methodPrefix: string.Empty) is { } exactPrimary)
+            return (exactPrimary, false, null);
+
+        if (missingAnidbIds.Count > 0)
+        {
+            var idsText = string.Join(",", missingAnidbIds);
+            return (null, true, refreshHoldReason ?? $"waiting for AniDB metadata [{idsText}]");
+        }
+
+        if (TryPickCorroboratedMatch(primaryScan, methodPrefix: string.Empty) is { } corroboratedPrimary)
+            return (corroboratedPrimary, false, null);
+
+        // Tier 2b: Related AniDB series fallback (handles Movies/OVAs/Sequels grouped under parent TVDB entry,
+        // e.g. Mononoke TVDA S00E04-E06 -> AniDB 5113 related to AniDB 17466 Gekijouban Mononoke).
+        var relatedResolution = await TryResolveViaRelatedAnidbSeriesAsync(loadedSeries, ep, settings, ct);
+        if (relatedResolution.Match is not null || relatedResolution.WaitingForMetadataRefresh)
+            return relatedResolution;
+
+        return (null, false, $"no unique corroborated AniDB episode for S{ep.SeasonNumber:D2}E{ep.EpisodeNumber:D2}");
+    }
+
+    private async Task<(ResolvedAnidbEpisode? Match, bool WaitingForMetadataRefresh, string? Reason)> TryResolveViaRelatedAnidbSeriesAsync(
+        Dictionary<int, ISeries> primarySeries,
+        ScryerEpisodeMatch ep,
+        ScryerSettings settings,
+        CancellationToken ct)
+    {
+        if (primarySeries.Count == 0)
+            return (null, false, null);
+
+        var primaryIds = primarySeries.Keys.ToHashSet();
+        var loadedRelated = new Dictionary<int, ISeries>();
+        var missingDirectRelatedIds = new List<int>();
+        var missingDirectSeen = new HashSet<int>();
+
+        // Local-only BFS up to 2 hops across already-loaded AniDB relations (0 network calls).
+        var frontier = new Queue<(ISeries Series, int Depth)>();
+        foreach (var s in primarySeries.Values)
+            frontier.Enqueue((s, 0));
+
+        while (frontier.Count > 0)
+        {
+            var (current, depth) = frontier.Dequeue();
+            if (current.RelatedSeries is null)
+                continue;
+
+            foreach (var rel in current.RelatedSeries)
+            {
+                if (rel.Source != MetadataSource.AniDB || rel.RelatedID.Source != MetadataSource.AniDB)
+                    continue;
+                if (rel.RelationType == RelationType.SharedCharacters)
+                    continue;
+                if (!rel.RelatedID.TryGetNumericID<int>(out var relId) || relId <= 0)
+                    continue;
+                if (primaryIds.Contains(relId) || loadedRelated.ContainsKey(relId))
+                    continue;
+
+                var relatedSeries = _metadataService.GetSeries(rel.RelatedID) ?? rel.Related;
+                if (relatedSeries is not null)
+                {
+                    loadedRelated[relId] = relatedSeries;
+                    if (depth + 1 < 2)
+                        frontier.Enqueue((relatedSeries, depth + 1));
+                }
+                else if (depth == 0
+                    && rel.RelationType is not (RelationType.SameSetting or RelationType.AlternativeSetting)
+                    && missingDirectSeen.Add(relId))
+                {
+                    missingDirectRelatedIds.Add(relId);
+                }
+            }
+        }
+
+        if (loadedRelated.Count > 0)
+        {
+            var scan = ScanCandidateSeries(loadedRelated.Values, ep, allowSingleAnidbFallback: false);
+            var hit = TryPickExactIdMatch(scan, "related-") ?? TryPickCorroboratedMatch(scan, "related-");
+            if (hit is not null)
+                return (hit, false, null);
+        }
+
+        // Bounded inline fetch for missing 1-hop related AniDB series (avoids AniDB HTTP spam on huge franchises).
+        if (missingDirectRelatedIds.Count is > 0 and <= MaxRelatedAutoRefresh
+            && settings.AutoRefreshMissingAnidb
+            && !settings.DryRun)
+        {
+            var holdReason = await FetchMissingAnidbSeriesAsync(missingDirectRelatedIds, loadedRelated, settings, ct);
+            missingDirectRelatedIds.RemoveAll(loadedRelated.ContainsKey);
+
+            if (loadedRelated.Count > 0)
+            {
+                var scan = ScanCandidateSeries(loadedRelated.Values, ep, allowSingleAnidbFallback: false);
+                var hit = TryPickExactIdMatch(scan, "related-") ?? TryPickCorroboratedMatch(scan, "related-");
+                if (hit is not null)
+                    return (hit, false, null);
+            }
+
+            if (missingDirectRelatedIds.Count > 0 && !string.IsNullOrEmpty(holdReason))
+                return (null, true, holdReason);
+        }
+
+        return (null, false, null);
+    }
+
+    private CandidateScanResult ScanCandidateSeries(
+        IEnumerable<ISeries> candidateSeries,
+        ScryerEpisodeMatch ep,
+        bool allowSingleAnidbFallback)
+    {
         var tmdbMatches = new List<(int AnimeId, int EpId)>();
         var tvdbMatches = new List<(int AnimeId, int EpId)>();
         var titleDateMatches = new List<(int AnimeId, int EpId)>();
@@ -148,11 +273,8 @@ public sealed partial class ScryerReleaseResolver
         var normTitle = NormalizeTitle(ep.Title);
         var parsedAirDate = TryParseAirDate(ep.AirDate);
 
-        foreach (var anidbId in scryerFile.AnidbIds)
+        foreach (var series in candidateSeries)
         {
-            if (!loadedSeries.TryGetValue(anidbId, out var series))
-                continue;
-
             var isStandaloneNonTv = series.Type is AnimeType.OVA
                 or AnimeType.Movie
                 or AnimeType.TVSpecial
@@ -220,7 +342,7 @@ public sealed partial class ScryerReleaseResolver
 
                 // 2e: Single-AniDB, season 1 regular episode number corroborated by airDate or title.
                 if (wantRegular
-                    && scryerFile.AnidbIds.Count == 1
+                    && allowSingleAnidbFallback
                     && ep.SeasonNumber == 1
                     && anidbEp.EpisodeNumber == ep.EpisodeNumber
                     && (dateOk || titleOk)
@@ -242,38 +364,47 @@ public sealed partial class ScryerReleaseResolver
             }
         }
 
-        // Only accept a match when unambiguous AND no AniDB series was missing (unless exact ID matched).
-        var distinctTmdb = tmdbMatches.Distinct().ToList();
+        return new CandidateScanResult(
+            tmdbMatches,
+            tvdbMatches,
+            titleDateMatches,
+            epNumDateMatches,
+            singleSeasonMatches,
+            specialAirDateMatches);
+    }
+
+    private static ResolvedAnidbEpisode? TryPickExactIdMatch(CandidateScanResult scan, string methodPrefix)
+    {
+        var distinctTmdb = scan.TmdbMatches.Distinct().ToList();
         if (distinctTmdb.Count == 1)
-            return (new ResolvedAnidbEpisode(distinctTmdb[0].AnimeId, distinctTmdb[0].EpId, "anidb-scan-tmdb"), false, null);
+            return new ResolvedAnidbEpisode(distinctTmdb[0].AnimeId, distinctTmdb[0].EpId, $"{methodPrefix}anidb-scan-tmdb");
 
-        var distinctTvdb = tvdbMatches.Distinct().ToList();
+        var distinctTvdb = scan.TvdbMatches.Distinct().ToList();
         if (distinctTvdb.Count == 1)
-            return (new ResolvedAnidbEpisode(distinctTvdb[0].AnimeId, distinctTvdb[0].EpId, "anidb-scan-tvdb"), false, null);
+            return new ResolvedAnidbEpisode(distinctTvdb[0].AnimeId, distinctTvdb[0].EpId, $"{methodPrefix}anidb-scan-tvdb");
 
-        if (missingAnidbIds.Count > 0)
-        {
-            var idsText = string.Join(",", missingAnidbIds);
-            return (null, true, refreshHoldReason ?? $"waiting for AniDB metadata [{idsText}]");
-        }
+        return null;
+    }
 
-        var distinctTitleDate = titleDateMatches.Distinct().ToList();
+    private static ResolvedAnidbEpisode? TryPickCorroboratedMatch(CandidateScanResult scan, string methodPrefix)
+    {
+        var distinctTitleDate = scan.TitleDateMatches.Distinct().ToList();
         if (distinctTitleDate.Count == 1)
-            return (new ResolvedAnidbEpisode(distinctTitleDate[0].AnimeId, distinctTitleDate[0].EpId, "title-airdate"), false, null);
+            return new ResolvedAnidbEpisode(distinctTitleDate[0].AnimeId, distinctTitleDate[0].EpId, $"{methodPrefix}title-airdate");
 
-        var distinctEpNumDate = epNumDateMatches.Distinct().ToList();
+        var distinctEpNumDate = scan.EpNumDateMatches.Distinct().ToList();
         if (distinctEpNumDate.Count == 1)
-            return (new ResolvedAnidbEpisode(distinctEpNumDate[0].AnimeId, distinctEpNumDate[0].EpId, "epnum-airdate"), false, null);
+            return new ResolvedAnidbEpisode(distinctEpNumDate[0].AnimeId, distinctEpNumDate[0].EpId, $"{methodPrefix}epnum-airdate");
 
-        var distinctSingle = singleSeasonMatches.Distinct().ToList();
+        var distinctSingle = scan.SingleSeasonMatches.Distinct().ToList();
         if (distinctSingle.Count == 1)
-            return (new ResolvedAnidbEpisode(distinctSingle[0].AnimeId, distinctSingle[0].EpId, "single-anidb-epnum"), false, null);
+            return new ResolvedAnidbEpisode(distinctSingle[0].AnimeId, distinctSingle[0].EpId, $"{methodPrefix}single-anidb-epnum");
 
-        var distinctSpecialDate = specialAirDateMatches.Distinct().ToList();
+        var distinctSpecialDate = scan.SpecialAirDateMatches.Distinct().ToList();
         if (distinctSpecialDate.Count == 1)
-            return (new ResolvedAnidbEpisode(distinctSpecialDate[0].AnimeId, distinctSpecialDate[0].EpId, "special-airdate"), false, null);
+            return new ResolvedAnidbEpisode(distinctSpecialDate[0].AnimeId, distinctSpecialDate[0].EpId, $"{methodPrefix}special-airdate");
 
-        return (null, false, $"no unique corroborated AniDB episode for S{ep.SeasonNumber:D2}E{ep.EpisodeNumber:D2}");
+        return null;
     }
 
     private bool HasConflictingTvdb(int anidbEpisodeId, int? scryerTvdbEpisodeId)

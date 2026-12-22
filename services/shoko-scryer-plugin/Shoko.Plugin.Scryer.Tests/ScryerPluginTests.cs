@@ -296,6 +296,158 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2FallsBackToRelatedAnidbMovieSeriesForTvdbSpecial()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        var movieEp3 = new Mock<IAnidbEpisode>();
+        movieEp3.SetupGet(e => e.AnidbAnimeID).Returns(17466);
+        movieEp3.SetupGet(e => e.AnidbID).Returns(284865);
+        movieEp3.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        movieEp3.SetupGet(e => e.EpisodeNumber).Returns(3);
+        movieEp3.SetupGet(e => e.Title).Returns("The Curse of the Serpent");
+        movieEp3.SetupGet(e => e.Titles).Returns([]);
+        movieEp3.SetupGet(e => e.AirDate).Returns(new DateOnly(2026, 5, 29));
+
+        var creditEp = new Mock<IAnidbEpisode>();
+        creditEp.SetupGet(e => e.AnidbAnimeID).Returns(17466);
+        creditEp.SetupGet(e => e.AnidbID).Returns(317066);
+        creditEp.SetupGet(e => e.Type).Returns(EpisodeType.Credits);
+        creditEp.SetupGet(e => e.EpisodeNumber).Returns(3);
+        creditEp.SetupGet(e => e.Title).Returns("Opening 1c");
+        creditEp.SetupGet(e => e.Titles).Returns([]);
+        creditEp.SetupGet(e => e.AirDate).Returns(new DateOnly(2026, 5, 29));
+
+        var movieSeries = new Mock<IAnidbAnime>();
+        movieSeries.SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        movieSeries.SetupGet(s => s.Episodes).Returns([movieEp3.Object, creditEp.Object]);
+        movieSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        movieSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([movieEp3.Object, creditEp.Object]);
+
+        var movieGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "17466");
+        var relation = new Mock<IRelatedMetadata<ISeries, ISeries>>();
+        relation.SetupGet(r => r.Source).Returns(MetadataSource.AniDB);
+        relation.SetupGet(r => r.RelatedID).Returns(movieGuid);
+        relation.SetupGet(r => r.RelationType).Returns(RelationType.Other);
+
+        var crossoverEp = new Mock<IAnidbEpisode>();
+        crossoverEp.SetupGet(e => e.AnidbAnimeID).Returns(99999);
+        crossoverEp.SetupGet(e => e.AnidbID).Returns(999991);
+        crossoverEp.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        crossoverEp.SetupGet(e => e.EpisodeNumber).Returns(1);
+        crossoverEp.SetupGet(e => e.AirDate).Returns(new DateOnly(2026, 5, 29));
+        crossoverEp.SetupGet(e => e.Titles).Returns([]);
+
+        var crossoverSeries = new Mock<IAnidbAnime>();
+        crossoverSeries.SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        crossoverSeries.SetupGet(s => s.Episodes).Returns([crossoverEp.Object]);
+        crossoverSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        crossoverSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([crossoverEp.Object]);
+
+        var crossoverGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "99999");
+        var crossoverRel = new Mock<IRelatedMetadata<ISeries, ISeries>>();
+        crossoverRel.SetupGet(r => r.Source).Returns(MetadataSource.AniDB);
+        crossoverRel.SetupGet(r => r.RelatedID).Returns(crossoverGuid);
+        crossoverRel.SetupGet(r => r.RelationType).Returns(RelationType.SharedCharacters);
+
+        var tvSeries = new Mock<IAnidbAnime>();
+        tvSeries.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        tvSeries.SetupGet(s => s.Episodes).Returns([]);
+        tvSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        tvSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([]);
+        tvSeries.As<ISeries>().SetupGet(s => s.RelatedSeries).Returns([relation.Object, crossoverRel.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "5113")))
+            .Returns(tvSeries.Object);
+        meta.Setup(m => m.GetSeries(movieGuid)).Returns(movieSeries.Object);
+        meta.Setup(m => m.GetSeries(crossoverGuid)).Returns(crossoverSeries.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+        var file = new ScryerMatchedFile(
+            "t1", "Mononoke", 2007, "mf6", "/mnt/disk/media/anime/Mononoke (2007) [tvdbid-80470]/Specials/S00E06.mkv", 100, "1080p", "WEB-DL", "Netflix",
+            [5113], "80470", 16660,
+            [new ScryerEpisodeMatch("e6", 0, 6, null, "Mononoke The Movie Chapter III: The Snake God", "2026-05-29", null, null)]);
+
+        var outcome = await resolver.ResolveAsync(file, new ScryerSettings(), CancellationToken.None);
+
+        Assert.False(outcome.WaitingForMetadataRefresh);
+        Assert.Single(outcome.Matches);
+        Assert.Equal(17466, outcome.Matches[0].AnidbAnimeId);
+        Assert.Equal(284865, outcome.Matches[0].AnidbEpisodeId);
+        Assert.Equal("related-special-airdate", outcome.Matches[0].Method);
+    }
+
+    [Fact]
+    public async Task Tier2FetchesMissingDirectRelatedAnidbSeriesInline()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        var movieEp3 = new Mock<IAnidbEpisode>();
+        movieEp3.SetupGet(e => e.AnidbAnimeID).Returns(17466);
+        movieEp3.SetupGet(e => e.AnidbID).Returns(284865);
+        movieEp3.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        movieEp3.SetupGet(e => e.EpisodeNumber).Returns(3);
+        movieEp3.SetupGet(e => e.Title).Returns("The Curse of the Serpent");
+        movieEp3.SetupGet(e => e.Titles).Returns([]);
+        movieEp3.SetupGet(e => e.AirDate).Returns(new DateOnly(2026, 5, 29));
+
+        var fetchedMovie = new Mock<IAnidbAnime>();
+        fetchedMovie.SetupGet(s => s.Title).Returns("Gekijouban Mononoke");
+        fetchedMovie.SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        fetchedMovie.SetupGet(s => s.Episodes).Returns([movieEp3.Object]);
+        fetchedMovie.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        fetchedMovie.As<ISeries>().SetupGet(s => s.Episodes).Returns([movieEp3.Object]);
+
+        var movieGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "17466");
+        var relation = new Mock<IRelatedMetadata<ISeries, ISeries>>();
+        relation.SetupGet(r => r.Source).Returns(MetadataSource.AniDB);
+        relation.SetupGet(r => r.RelatedID).Returns(movieGuid);
+        relation.SetupGet(r => r.RelationType).Returns(RelationType.Other);
+
+        var tvSeries = new Mock<IAnidbAnime>();
+        tvSeries.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        tvSeries.SetupGet(s => s.Episodes).Returns([]);
+        tvSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        tvSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([]);
+        tvSeries.As<ISeries>().SetupGet(s => s.RelatedSeries).Returns([relation.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "5113")))
+            .Returns(tvSeries.Object);
+        meta.Setup(m => m.GetSeries(movieGuid)).Returns((ISeries?)null);
+        anidb.Setup(a => a.RefreshAnimeByID(
+                17466,
+                AnidbRefreshMethod.Default | AnidbRefreshMethod.PreferCacheOverRemote,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(fetchedMovie.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+        var file = new ScryerMatchedFile(
+            "t1", "Mononoke", 2007, "mf6", "/mnt/disk/media/anime/Mononoke (2007) [tvdbid-80470]/Specials/S00E06.mkv", 100, "1080p", "WEB-DL", "Netflix",
+            [5113], "80470", 16660,
+            [new ScryerEpisodeMatch("e6", 0, 6, null, "Mononoke The Movie Chapter III: The Snake God", "2026-05-29", null, null)]);
+
+        var outcome = await resolver.ResolveAsync(file, new ScryerSettings { AutoRefreshMissingAnidb = true }, CancellationToken.None);
+
+        Assert.False(outcome.WaitingForMetadataRefresh);
+        Assert.Single(outcome.Matches);
+        Assert.Equal(17466, outcome.Matches[0].AnidbAnimeId);
+        Assert.Equal(284865, outcome.Matches[0].AnidbEpisodeId);
+        Assert.Equal("related-special-airdate", outcome.Matches[0].Method);
+        anidb.Verify(a => a.RefreshAnimeByID(
+            17466,
+            AnidbRefreshMethod.Default | AnidbRefreshMethod.PreferCacheOverRemote,
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([
