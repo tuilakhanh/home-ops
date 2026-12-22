@@ -448,7 +448,7 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
-    public async Task Tier2HandlesOvaReleaseDateSkewWithinThreeDaysAndTitleWithinSevenDays()
+    public async Task Tier2HandlesAirDateSkewWithinThirtyDaysAndRejectsBeyondMonth()
     {
         var meta = new Mock<IMetadataService>();
         var anidb = new Mock<IAnidbService>();
@@ -485,11 +485,11 @@ public sealed class ScryerPluginTests
 
         var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
 
-        // S04E09: TVDB wording differs ("Reunion" vs "Resurrection") and airDate is 2 days earlier (2021-03-24 vs 2021-03-26).
+        // S04E09: TVDB wording differs ("Reunion" vs "Resurrection") and airDate is 20 days earlier (within ±30 days).
         var file9 = new ScryerMatchedFile(
             "t1", "Strike the Blood", 2013, "mf9", "/mnt/disk/media/anime/Strike the Blood/Season 04/S04E09.mkv", 100, "1080p", "BluRay", "CFS",
             [15126], "272129", 61440,
-            [new ScryerEpisodeMatch("e9", 4, 9, 51, "Reunion of Vampire Princess III", "2021-03-24", null, null)]);
+            [new ScryerEpisodeMatch("e9", 4, 9, 51, "Reunion of Vampire Princess III", "2021-03-06", null, null)]);
 
         // S04E10: exact title + 2-day airDate diff.
         var file10 = new ScryerMatchedFile(
@@ -497,11 +497,11 @@ public sealed class ScryerPluginTests
             [15126], "272129", 61440,
             [new ScryerEpisodeMatch("e10", 4, 10, 52, "Seize the Twelve Beast Vassals I", "2021-03-24", null, null)]);
 
-        // Negative guard: 5-day airDate diff with non-matching title must NOT match epnum-airdate.
+        // Negative guard: 45-day airDate diff must NOT match epnum-airdate.
         var fileTooFar = new ScryerMatchedFile(
             "t1", "Strike the Blood", 2013, "mf9b", "/mnt/disk/media/anime/Strike the Blood/Season 04/S04E09b.mkv", 100, "1080p", "BluRay", "CFS",
             [15126], "272129", 61440,
-            [new ScryerEpisodeMatch("e9b", 4, 9, 51, "Reunion of Vampire Princess III", "2021-03-21", null, null)]);
+            [new ScryerEpisodeMatch("e9b", 4, 9, 51, "Reunion of Vampire Princess III", "2021-02-09", null, null)]);
 
         var r9 = await resolver.ResolveAsync(file9, new ScryerSettings(), CancellationToken.None);
         var r10 = await resolver.ResolveAsync(file10, new ScryerSettings(), CancellationToken.None);
