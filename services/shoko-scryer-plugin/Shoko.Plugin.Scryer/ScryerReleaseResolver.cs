@@ -44,7 +44,8 @@ public sealed partial class ScryerReleaseResolver
         List<(int AnimeId, int EpId)> EpNumDateMatches,
         List<(int AnimeId, int EpId)> SingleSeasonMatches,
         List<(int AnimeId, int EpId)> SpecialAirDateMatches,
-        List<(int AnimeId, int EpId)> SpecialAirDateWideMatches);
+        List<(int AnimeId, int EpId)> SpecialAirDateWideMatches,
+        List<(int AnimeId, int EpId)> SpecialTvEpisodeAirDateMatches);
 
     private static MetadataSource? TryGetTvdbSource()
     {
@@ -270,6 +271,7 @@ public sealed partial class ScryerReleaseResolver
         var singleSeasonMatches = new List<(int AnimeId, int EpId)>();
         var specialAirDateMatches = new List<(int AnimeId, int EpId)>();
         var specialAirDateWideMatches = new List<(int AnimeId, int EpId)>();
+        var specialTvEpisodeAirDateMatches = new List<(int AnimeId, int EpId)>();
 
         var wantRegular = ep.SeasonNumber > 0;
         var normTitle = NormalizeTitle(ep.Title);
@@ -294,8 +296,7 @@ public sealed partial class ScryerReleaseResolver
                     continue;
                 if (wantRegular && anidbEp.Type != EpisodeType.Episode)
                     continue;
-                if (!wantRegular && anidbEp.Type == EpisodeType.Episode && !isStandaloneNonTv)
-                    continue;
+                var isRegularTvEpForSpecial = !wantRegular && anidbEp.Type == EpisodeType.Episode && !isStandaloneNonTv;
 
                 var epId = anidbEp.AnidbID;
                 var animeId = anidbEp.AnidbAnimeID;
@@ -367,6 +368,14 @@ public sealed partial class ScryerReleaseResolver
                     if (monthDateOk)
                         specialAirDateWideMatches.Add((animeId, epId));
                 }
+
+                // 2g: Episode 0 / prologue listed in TVDB Season 00 but numbered as regular Episode #1 on AniDB TV series (strict ±1 day).
+                if (isRegularTvEpForSpecial
+                    && strictDateOk
+                    && noConflicts)
+                {
+                    specialTvEpisodeAirDateMatches.Add((animeId, epId));
+                }
             }
         }
 
@@ -377,7 +386,8 @@ public sealed partial class ScryerReleaseResolver
             epNumDateMatches,
             singleSeasonMatches,
             specialAirDateMatches,
-            specialAirDateWideMatches);
+            specialAirDateWideMatches,
+            specialTvEpisodeAirDateMatches);
     }
 
     private static ResolvedAnidbEpisode? TryPickExactIdMatch(CandidateScanResult scan, string methodPrefix)
@@ -414,6 +424,10 @@ public sealed partial class ScryerReleaseResolver
         var distinctSpecialDateWide = scan.SpecialAirDateWideMatches.Distinct().ToList();
         if (distinctSpecialDateWide.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialDateWide[0].AnimeId, distinctSpecialDateWide[0].EpId, $"{methodPrefix}special-airdate");
+
+        var distinctSpecialTvDate = scan.SpecialTvEpisodeAirDateMatches.Distinct().ToList();
+        if (distinctSpecialTvDate.Count == 1)
+            return new ResolvedAnidbEpisode(distinctSpecialTvDate[0].AnimeId, distinctSpecialTvDate[0].EpId, $"{methodPrefix}special-tv-airdate");
 
         return null;
     }
@@ -574,7 +588,8 @@ public sealed partial class ScryerReleaseResolver
     {
         if (string.IsNullOrWhiteSpace(title))
             return string.Empty;
-        var cleaned = NonAlphaNumRegex().Replace(title.Trim().ToLowerInvariant(), " ");
+        var lowered = title.Trim().ToLowerInvariant().Replace("&", " and ");
+        var cleaned = NonAlphaNumRegex().Replace(lowered, " ");
         return MultiSpaceRegex().Replace(cleaned, " ").Trim();
     }
 

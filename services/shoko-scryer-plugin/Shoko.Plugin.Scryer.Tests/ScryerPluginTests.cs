@@ -519,6 +519,75 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2NormalizesAmpersandTitleAndMatchesTvPrologueSpecial()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        // Case 1: Special A S01E24 — TVDB airDate typo (2009 vs 2008) and "and" vs "&".
+        var saEp24 = new Mock<IAnidbEpisode>();
+        saEp24.SetupGet(e => e.AnidbAnimeID).Returns(5584);
+        saEp24.SetupGet(e => e.AnidbID).Returns(92591);
+        saEp24.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        saEp24.SetupGet(e => e.EpisodeNumber).Returns(24);
+        saEp24.SetupGet(e => e.Title).Returns("Hanazono Hikari & Takishima Kei");
+        saEp24.SetupGet(e => e.Titles).Returns([]);
+        saEp24.SetupGet(e => e.AirDate).Returns(new DateOnly(2008, 9, 15));
+
+        var saSeries = new Mock<IAnidbAnime>();
+        saSeries.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        saSeries.SetupGet(s => s.Episodes).Returns([saEp24.Object]);
+        saSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        saSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([saEp24.Object]);
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "5584")))
+            .Returns(saSeries.Object);
+
+        // Case 2: Tales of Zestiria the X S00E02 — TVDB puts Ep 0 prologue in Specials, AniDB puts it as TV Episode #1.
+        var zestEp1 = new Mock<IAnidbEpisode>();
+        zestEp1.SetupGet(e => e.AnidbAnimeID).Returns(11273);
+        zestEp1.SetupGet(e => e.AnidbID).Returns(177799);
+        zestEp1.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        zestEp1.SetupGet(e => e.EpisodeNumber).Returns(1);
+        zestEp1.SetupGet(e => e.Title).Returns("Prologue 00: Age of Chaos");
+        zestEp1.SetupGet(e => e.Titles).Returns([]);
+        zestEp1.SetupGet(e => e.AirDate).Returns(new DateOnly(2016, 7, 3));
+
+        var zestSeries = new Mock<IAnidbAnime>();
+        zestSeries.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        zestSeries.SetupGet(s => s.Episodes).Returns([zestEp1.Object]);
+        zestSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        zestSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([zestEp1.Object]);
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "11273")))
+            .Returns(zestSeries.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        var saFile = new ScryerMatchedFile(
+            "t1", "Special A", 2008, "mf24", "/mnt/disk/media/anime/Special A/Season 01/S01E24.mkv", 100, "480p", "DVD", "A4VF",
+            [5584], "81752", 26815,
+            [new ScryerEpisodeMatch("e24", 1, 24, 24, "Hanazono Hikari and Takishima Kei", "2009-09-14", null, null)]);
+
+        var zestFile = new ScryerMatchedFile(
+            "t2", "Tales of Zestiria the X", 2016, "mf02", "/mnt/disk/media/anime/Zestiria/Specials/S00E02.mkv", 100, "720p", "WEBRip", "VNFS",
+            [11273], "311014", 66677,
+            [new ScryerEpisodeMatch("e02", 0, 2, 1, "Prologue: The Age of Chaos", "2016-07-03", null, null)]);
+
+        var rSa = await resolver.ResolveAsync(saFile, new ScryerSettings(), CancellationToken.None);
+        var rZest = await resolver.ResolveAsync(zestFile, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(rSa.Matches);
+        Assert.Equal(92591, rSa.Matches[0].AnidbEpisodeId);
+        Assert.Equal("single-anidb-epnum", rSa.Matches[0].Method);
+
+        Assert.Single(rZest.Matches);
+        Assert.Equal(177799, rZest.Matches[0].AnidbEpisodeId);
+        Assert.Equal("special-tv-airdate", rZest.Matches[0].Method);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([
