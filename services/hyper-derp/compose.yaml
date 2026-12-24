@@ -36,3 +36,16 @@ services:
       - ./state:/var/lib/hyper-derp
       - ./hyper-derp.yaml:/etc/hyper-derp/hyper-derp.yaml:ro
       - ./certs:/etc/hyper-derp/certs:ro
+
+  stun:
+    image: docker.io/coturn/coturn:alpine
+    container_name: hyper-derp-stun
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --stun-only
+      - --listening-port=3478
+      - --no-tls
+      - --no-tcp
+      - --log-file=stdout
+      - --simple-log
