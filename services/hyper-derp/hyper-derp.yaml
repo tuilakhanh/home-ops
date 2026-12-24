@@ -1,0 +1,32 @@
+# Hyper-DERP configuration for NAS (192.168.1.36)
+mode: derp
+
+# DERP listen port (with kTLS enabled below)
+port: 3340
+
+# Fixed worker count to cap baseline RAM (~400 MB/worker on 7.6 GB NAS)
+workers: 2
+
+# TLS certificate and key for kTLS (managed by acme.sh container)
+tls_cert: /etc/hyper-derp/certs/cert.pem
+tls_key: /etc/hyper-derp/certs/key.pem
+
+log_level: info
+
+# Prometheus /metrics and JSON /health
+metrics:
+  port: 9100
+  debug_endpoints: false
+
+# Browser admin UI (exposed on LAN 192.168.1.36:8080)
+web_ui:
+  enabled: true
+  bind: 0.0.0.0
+  port: 8080
+  public_host: derp.tuilakhanh.id.vn
+  password_file: /var/lib/hyper-derp/web-ui.passwd
+
+# Operator CLI IPC channel: `podman exec -it hyper-derp hdcli`
+einheit:
+  ctl_endpoint: ipc:///tmp/einheit/hd-relay.ctl
+  pub_endpoint: ipc:///tmp/einheit/hd-relay.pub

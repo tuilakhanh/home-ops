@@ -51,6 +51,7 @@ in
       "cls_bpf"
       "sch_ingress"
       "crypto_user"
+      "tls"
     ];
     blacklistedKernelModules = [ "iwlwifi" ];
   };

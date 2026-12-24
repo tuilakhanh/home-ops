@@ -1,0 +1,38 @@
+# Hyper-DERP + automatic Let's Encrypt TLS (Cloudflare DNS-01) via podman-compose.
+#
+# First-time setup (see README.md):
+#   1. Copy this directory to /root/hyper-derp on the NAS
+#   2. Create .env with CF_Token=... (chmod 600 .env)
+#   3. Run initial cert issuance with the acme service
+#   4. podman-compose up -d
+
+services:
+  acme:
+    image: docker.io/neilpang/acme.sh:latest
+    container_name: hyper-derp-acme
+    restart: unless-stopped
+    command: daemon
+    env_file:
+      - .env
+    volumes:
+      - ./acme:/acme.sh
+      - ./certs:/certs
+      - /run/podman/podman.sock:/var/run/podman.sock
+
+  hyper-derp:
+    image: ghcr.io/hyper-derp/hyper-derp:0.3.0
+    container_name: hyper-derp
+    restart: unless-stopped
+    security_opt:
+      - seccomp=./seccomp.json
+    ports:
+      # DERP kTLS port (port-forward external TCP 8443 or 3340 -> 192.168.1.36:3340)
+      - "3340:3340"
+      # Web UI (LAN only)
+      - "192.168.1.36:8080:8080"
+      # Prometheus metrics & /health (LAN only)
+      - "192.168.1.36:9100:9100"
+    volumes:
+      - ./state:/var/lib/hyper-derp
+      - ./hyper-derp.yaml:/etc/hyper-derp/hyper-derp.yaml:ro
+      - ./certs:/etc/hyper-derp/certs:ro
