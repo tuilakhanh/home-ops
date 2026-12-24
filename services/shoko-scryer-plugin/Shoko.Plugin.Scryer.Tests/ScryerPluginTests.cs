@@ -588,6 +588,71 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2SpecialNeverMatchesNonFirstTvEpisodeAndPrefersRelatedMovie()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        // Spy x Family S02E12 aired 2023-12-23 (1 day after CODE: White movie on 2023-12-22).
+        var s2Ep12 = new Mock<IAnidbEpisode>();
+        s2Ep12.SetupGet(e => e.AnidbAnimeID).Returns(17784);
+        s2Ep12.SetupGet(e => e.AnidbID).Returns(273132);
+        s2Ep12.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        s2Ep12.SetupGet(e => e.EpisodeNumber).Returns(12);
+        s2Ep12.SetupGet(e => e.Title).Returns("Part of the Family");
+        s2Ep12.SetupGet(e => e.Titles).Returns([]);
+        s2Ep12.SetupGet(e => e.AirDate).Returns(new DateOnly(2023, 12, 23));
+
+        var movieEp = new Mock<IAnidbEpisode>();
+        movieEp.SetupGet(e => e.AnidbAnimeID).Returns(17785);
+        movieEp.SetupGet(e => e.AnidbID).Returns(264812);
+        movieEp.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        movieEp.SetupGet(e => e.EpisodeNumber).Returns(1);
+        movieEp.SetupGet(e => e.Title).Returns("Complete Movie");
+        movieEp.SetupGet(e => e.Titles).Returns([]);
+        movieEp.SetupGet(e => e.AirDate).Returns(new DateOnly(2023, 12, 22));
+
+        var movieSeries = new Mock<IAnidbAnime>();
+        movieSeries.SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        movieSeries.SetupGet(s => s.Episodes).Returns([movieEp.Object]);
+        movieSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        movieSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([movieEp.Object]);
+
+        var movieGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "17785");
+        var rel = new Mock<IRelatedMetadata<ISeries, ISeries>>();
+        rel.SetupGet(r => r.Source).Returns(MetadataSource.AniDB);
+        rel.SetupGet(r => r.RelatedID).Returns(movieGuid);
+        rel.SetupGet(r => r.RelationType).Returns(RelationType.SideStory);
+
+        var s2Series = new Mock<IAnidbAnime>();
+        s2Series.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        s2Series.SetupGet(s => s.Episodes).Returns([s2Ep12.Object]);
+        s2Series.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        s2Series.As<ISeries>().SetupGet(s => s.Episodes).Returns([s2Ep12.Object]);
+        s2Series.As<ISeries>().SetupGet(s => s.RelatedSeries).Returns([rel.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "17784")))
+            .Returns(s2Series.Object);
+        meta.Setup(m => m.GetSeries(movieGuid)).Returns(movieSeries.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+        var movieFile = new ScryerMatchedFile(
+            "t1", "Spy x Family", 2022, "mf03", "/mnt/disk/media/anime/Spy x Family/Specials/S00E03.mkv", 100, "1080p", "BluRay", "JenkaStudioVN",
+            [17784], "405920", 120089,
+            [new ScryerEpisodeMatch("e03", 0, 3, null, "CODE: White", "2023-12-22", null, null)]);
+
+        var outcome = await resolver.ResolveAsync(movieFile, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(outcome.Matches);
+        Assert.Equal(17785, outcome.Matches[0].AnidbAnimeId);
+        Assert.Equal(264812, outcome.Matches[0].AnidbEpisodeId);
+        Assert.Equal("related-special-airdate", outcome.Matches[0].Method);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([

@@ -168,10 +168,16 @@ public sealed partial class ScryerReleaseResolver
             return (corroboratedPrimary, false, null);
 
         // Tier 2b: Related AniDB series fallback (handles Movies/OVAs/Sequels grouped under parent TVDB entry,
-        // e.g. Mononoke TVDA S00E04-E06 -> AniDB 5113 related to AniDB 17466 Gekijouban Mononoke).
+        // e.g. Mononoke TVDA S00E04-E06 -> AniDB 5113 related to AniDB 17466 Gekijouban Mononoke,
+        // or Spy x Family S00E03 CODE: White -> AniDB 17785).
         var relatedResolution = await TryResolveViaRelatedAnidbSeriesAsync(loadedSeries, ep, settings, ct);
         if (relatedResolution.Match is not null || relatedResolution.WaitingForMetadataRefresh)
             return relatedResolution;
+
+        // Tier 2c: Episode 0 / prologue fallback (TVDB Season 00 -> AniDB TV Episode #1 within ±1 day),
+        // checked ONLY after related Movies/OVAs/Specials so a movie airing near a TV episode never collides.
+        if (TryPickSpecialTvPrologueMatch(primaryScan, methodPrefix: string.Empty) is { } prologuePrimary)
+            return (prologuePrimary, false, null);
 
         return (null, false, $"no unique corroborated AniDB episode for S{ep.SeasonNumber:D2}E{ep.EpisodeNumber:D2}");
     }
@@ -371,6 +377,7 @@ public sealed partial class ScryerReleaseResolver
 
                 // 2g: Episode 0 / prologue listed in TVDB Season 00 but numbered as regular Episode #1 on AniDB TV series (strict ±1 day).
                 if (isRegularTvEpForSpecial
+                    && anidbEp.EpisodeNumber == 1
                     && strictDateOk
                     && noConflicts)
                 {
@@ -425,6 +432,11 @@ public sealed partial class ScryerReleaseResolver
         if (distinctSpecialDateWide.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialDateWide[0].AnimeId, distinctSpecialDateWide[0].EpId, $"{methodPrefix}special-airdate");
 
+        return null;
+    }
+
+    private static ResolvedAnidbEpisode? TryPickSpecialTvPrologueMatch(CandidateScanResult scan, string methodPrefix)
+    {
         var distinctSpecialTvDate = scan.SpecialTvEpisodeAirDateMatches.Distinct().ToList();
         if (distinctSpecialTvDate.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialTvDate[0].AnimeId, distinctSpecialTvDate[0].EpId, $"{methodPrefix}special-tv-airdate");
