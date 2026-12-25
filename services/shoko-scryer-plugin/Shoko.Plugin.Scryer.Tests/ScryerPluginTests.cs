@@ -653,6 +653,102 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2IgnoresPlaceholderAndDifferentShowTmdbXrefsWhenCorroborating()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        // To LOVE-Ru OVA (AniDB 6463) linked in Shoko to standalone TMDB Show 43589 while Scryer uses TMDB Show 34742.
+        var ovaEp1 = new Mock<IAnidbEpisode>();
+        ovaEp1.SetupGet(e => e.AnidbAnimeID).Returns(6463);
+        ovaEp1.SetupGet(e => e.AnidbID).Returns(99584);
+        ovaEp1.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ovaEp1.SetupGet(e => e.EpisodeNumber).Returns(1);
+        ovaEp1.SetupGet(e => e.Title).Returns("Rito, Becomes a Woman");
+        ovaEp1.SetupGet(e => e.Titles).Returns([]);
+        ovaEp1.SetupGet(e => e.AirDate).Returns(new DateOnly(2009, 4, 3));
+
+        var ovaEp3 = new Mock<IAnidbEpisode>();
+        ovaEp3.SetupGet(e => e.AnidbAnimeID).Returns(6463);
+        ovaEp3.SetupGet(e => e.AnidbID).Returns(99815);
+        ovaEp3.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ovaEp3.SetupGet(e => e.EpisodeNumber).Returns(3);
+        ovaEp3.SetupGet(e => e.Title).Returns("Welcome to the Resort!!");
+        ovaEp3.SetupGet(e => e.Titles).Returns([]);
+        ovaEp3.SetupGet(e => e.AirDate).Returns(new DateOnly(2009, 8, 4));
+
+        var ovaEp3SameShowConflict = new Mock<IAnidbEpisode>();
+        ovaEp3SameShowConflict.SetupGet(e => e.AnidbAnimeID).Returns(6463);
+        ovaEp3SameShowConflict.SetupGet(e => e.AnidbID).Returns(99999);
+        ovaEp3SameShowConflict.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ovaEp3SameShowConflict.SetupGet(e => e.EpisodeNumber).Returns(4);
+        ovaEp3SameShowConflict.SetupGet(e => e.Title).Returns("Trouble Quest");
+        ovaEp3SameShowConflict.SetupGet(e => e.Titles).Returns([]);
+        ovaEp3SameShowConflict.SetupGet(e => e.AirDate).Returns(new DateOnly(2009, 11, 4));
+
+        var ovaSeries = new Mock<IAnidbAnime>();
+        ovaSeries.SetupGet(s => s.Type).Returns(AnimeType.OVA);
+        ovaSeries.SetupGet(s => s.Episodes).Returns([ovaEp1.Object, ovaEp3.Object, ovaEp3SameShowConflict.Object]);
+        ovaSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.OVA);
+        ovaSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns([ovaEp1.Object, ovaEp3.Object, ovaEp3SameShowConflict.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "6463")))
+            .Returns(ovaSeries.Object);
+
+        // Placeholder TMDB xref (ID=0) on ep 99584 must be ignored.
+        var placeholderXref = new Mock<IMetadataEpisodeCrossReference>();
+        placeholderXref.SetupGet(x => x.ProviderID).Returns(new MetadataGuid(MetadataSource.TMDB, MetadataEntityType.Episode, "0"));
+        placeholderXref.SetupGet(x => x.ProviderParentID).Returns(new MetadataGuid(MetadataSource.TMDB, MetadataEntityType.Series, "43589"));
+        meta.Setup(m => m.GetEpisodeCrossReferences(99584, MetadataSource.TMDB)).Returns([placeholderXref.Object]);
+
+        // Different TMDB show (43589 != 34742) on ep 99815 must be ignored.
+        var otherShowXref = new Mock<IMetadataEpisodeCrossReference>();
+        otherShowXref.SetupGet(x => x.ProviderID).Returns(new MetadataGuid(MetadataSource.TMDB, MetadataEntityType.Episode, "4062643"));
+        otherShowXref.SetupGet(x => x.ProviderParentID).Returns(new MetadataGuid(MetadataSource.TMDB, MetadataEntityType.Series, "43589"));
+        meta.Setup(m => m.GetEpisodeCrossReferences(99815, MetadataSource.TMDB)).Returns([otherShowXref.Object]);
+
+        // Same TMDB show (34742 == 34742) but different episode ID (999999 != 791313) MUST still conflict.
+        var sameShowConflictXref = new Mock<IMetadataEpisodeCrossReference>();
+        sameShowConflictXref.SetupGet(x => x.ProviderID).Returns(new MetadataGuid(MetadataSource.TMDB, MetadataEntityType.Episode, "999999"));
+        sameShowConflictXref.SetupGet(x => x.ProviderParentID).Returns(new MetadataGuid(MetadataSource.TMDB, MetadataEntityType.Series, "34742"));
+        meta.Setup(m => m.GetEpisodeCrossReferences(99999, MetadataSource.TMDB)).Returns([sameShowConflictXref.Object]);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        var file1 = new ScryerMatchedFile(
+            "t1", "To LOVE-Ru", 2008, "mf1", "/mnt/disk/media/anime/To LOVE-Ru/Specials/S00E01.avi", 100, "480p", "DVD", "VNFS",
+            [6463], "81831", 34742,
+            [new ScryerEpisodeMatch("e1", 0, 1, null, "Rito, You Became a Girl!", "2009-04-03", 791310, 538311)]);
+
+        var file3 = new ScryerMatchedFile(
+            "t1", "To LOVE-Ru", 2008, "mf3", "/mnt/disk/media/anime/To LOVE-Ru/Specials/S00E03.mkv", 100, "480p", "DVD", "VNFS",
+            [6463], "81831", 34742,
+            [new ScryerEpisodeMatch("e3", 0, 3, null, "Welcome to the Resort", "2009-08-04", 791312, 1116091)]);
+
+        var file4Conflict = new ScryerMatchedFile(
+            "t1", "To LOVE-Ru", 2008, "mf4", "/mnt/disk/media/anime/To LOVE-Ru/Specials/S00E04.mkv", 100, "480p", "DVD", "VNFS",
+            [6463], "81831", 34742,
+            [new ScryerEpisodeMatch("e4", 0, 4, null, "Trouble Quest", "2009-11-04", 791313, 1286301)]);
+
+        var r1 = await resolver.ResolveAsync(file1, new ScryerSettings(), CancellationToken.None);
+        var r3 = await resolver.ResolveAsync(file3, new ScryerSettings(), CancellationToken.None);
+        var r4 = await resolver.ResolveAsync(file4Conflict, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(r1.Matches);
+        Assert.Equal(99584, r1.Matches[0].AnidbEpisodeId);
+        Assert.Equal("special-airdate", r1.Matches[0].Method);
+
+        Assert.Single(r3.Matches);
+        Assert.Equal(99815, r3.Matches[0].AnidbEpisodeId);
+        Assert.Equal("title-airdate", r3.Matches[0].Method);
+
+        Assert.Empty(r4.Matches);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([

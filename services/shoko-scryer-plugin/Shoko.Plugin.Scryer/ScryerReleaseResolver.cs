@@ -100,6 +100,10 @@ public sealed partial class ScryerReleaseResolver
     {
         var allowedAnidbSet = scryerFile.AnidbIds.Count > 0 ? scryerFile.AnidbIds.ToHashSet() : null;
 
+        var scryerTvdbSeriesId = int.TryParse(scryerFile.TvdbSeriesId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTvdbSeriesId) && parsedTvdbSeriesId > 0
+            ? parsedTvdbSeriesId
+            : (int?)null;
+
         // Tier 1: Live TMDB Episode Cross-Reference in Shoko v6.
         if (ep.TmdbEpisodeId is > 0)
         {
@@ -118,7 +122,7 @@ public sealed partial class ScryerReleaseResolver
             if (distinct.Count == 1)
             {
                 var (animeId, epId) = distinct[0];
-                if (!HasConflictingTvdb(epId, ep.TvdbEpisodeId))
+                if (!HasConflictingTvdb(epId, ep.TvdbEpisodeId, scryerTvdbSeriesId))
                     return (new ResolvedAnidbEpisode(animeId, epId, "tmdb-xref"), false, null);
 
                 return (null, false, $"TVDB conflict on TMDB xref anime={animeId} ep={epId}");
@@ -152,6 +156,8 @@ public sealed partial class ScryerReleaseResolver
         var primaryScan = ScanCandidateSeries(
             scryerFile.AnidbIds.Where(loadedSeries.ContainsKey).Select(id => loadedSeries[id]),
             ep,
+            scryerFile.TmdbSeriesId,
+            scryerTvdbSeriesId,
             allowSingleAnidbFallback: scryerFile.AnidbIds.Count == 1);
 
         // Only accept a match when unambiguous AND no AniDB series was missing (unless exact ID matched).
@@ -170,7 +176,7 @@ public sealed partial class ScryerReleaseResolver
         // Tier 2b: Related AniDB series fallback (handles Movies/OVAs/Sequels grouped under parent TVDB entry,
         // e.g. Mononoke TVDA S00E04-E06 -> AniDB 5113 related to AniDB 17466 Gekijouban Mononoke,
         // or Spy x Family S00E03 CODE: White -> AniDB 17785).
-        var relatedResolution = await TryResolveViaRelatedAnidbSeriesAsync(loadedSeries, ep, settings, ct);
+        var relatedResolution = await TryResolveViaRelatedAnidbSeriesAsync(loadedSeries, ep, scryerFile.TmdbSeriesId, scryerTvdbSeriesId, settings, ct);
         if (relatedResolution.Match is not null || relatedResolution.WaitingForMetadataRefresh)
             return relatedResolution;
 
@@ -185,6 +191,8 @@ public sealed partial class ScryerReleaseResolver
     private async Task<(ResolvedAnidbEpisode? Match, bool WaitingForMetadataRefresh, string? Reason)> TryResolveViaRelatedAnidbSeriesAsync(
         Dictionary<int, ISeries> primarySeries,
         ScryerEpisodeMatch ep,
+        int? scryerTmdbSeriesId,
+        int? scryerTvdbSeriesId,
         ScryerSettings settings,
         CancellationToken ct)
     {
@@ -236,7 +244,7 @@ public sealed partial class ScryerReleaseResolver
 
         if (loadedRelated.Count > 0)
         {
-            var scan = ScanCandidateSeries(loadedRelated.Values, ep, allowSingleAnidbFallback: false);
+            var scan = ScanCandidateSeries(loadedRelated.Values, ep, scryerTmdbSeriesId, scryerTvdbSeriesId, allowSingleAnidbFallback: false);
             var hit = TryPickExactIdMatch(scan, "related-") ?? TryPickCorroboratedMatch(scan, "related-");
             if (hit is not null)
                 return (hit, false, null);
@@ -252,7 +260,7 @@ public sealed partial class ScryerReleaseResolver
 
             if (loadedRelated.Count > 0)
             {
-                var scan = ScanCandidateSeries(loadedRelated.Values, ep, allowSingleAnidbFallback: false);
+                var scan = ScanCandidateSeries(loadedRelated.Values, ep, scryerTmdbSeriesId, scryerTvdbSeriesId, allowSingleAnidbFallback: false);
                 var hit = TryPickExactIdMatch(scan, "related-") ?? TryPickCorroboratedMatch(scan, "related-");
                 if (hit is not null)
                     return (hit, false, null);
@@ -268,6 +276,8 @@ public sealed partial class ScryerReleaseResolver
     private CandidateScanResult ScanCandidateSeries(
         IEnumerable<ISeries> candidateSeries,
         ScryerEpisodeMatch ep,
+        int? scryerTmdbSeriesId,
+        int? scryerTvdbSeriesId,
         bool allowSingleAnidbFallback)
     {
         var tmdbMatches = new List<(int AnimeId, int EpId)>();
@@ -319,7 +329,7 @@ public sealed partial class ScryerReleaseResolver
                     var tmdbXrefs = _metadataService.GetEpisodeCrossReferences(epId, MetadataSource.TMDB);
                     if (tmdbXrefs.Any(x => x.ProviderID is { } pid && pid.TryGetNumericID<int>(out var tid) && tid == ep.TmdbEpisodeId.Value))
                     {
-                        if (!HasConflictingTvdb(epId, ep.TvdbEpisodeId))
+                        if (!HasConflictingTvdb(epId, ep.TvdbEpisodeId, scryerTvdbSeriesId))
                             tmdbMatches.Add((animeId, epId));
                     }
                 }
@@ -330,13 +340,13 @@ public sealed partial class ScryerReleaseResolver
                     var tvdbXrefs = _metadataService.GetEpisodeCrossReferences(epId, tvdbSrc);
                     if (tvdbXrefs.Any(x => x.ProviderID is { } pid && pid.TryGetNumericID<int>(out var tvId) && tvId == ep.TvdbEpisodeId.Value))
                     {
-                        if (!HasConflictingTmdb(epId, ep.TmdbEpisodeId))
+                        if (!HasConflictingTmdb(epId, ep.TmdbEpisodeId, scryerTmdbSeriesId))
                             tvdbMatches.Add((animeId, epId));
                     }
                 }
 
-                var noConflicts = !HasConflictingTvdb(epId, ep.TvdbEpisodeId)
-                    && !HasConflictingTmdb(epId, ep.TmdbEpisodeId);
+                var noConflicts = !HasConflictingTvdb(epId, ep.TvdbEpisodeId, scryerTvdbSeriesId)
+                    && !HasConflictingTmdb(epId, ep.TmdbEpisodeId, scryerTmdbSeriesId);
 
                 // 2c: Exact normalized title + air date match (±30 days handles BD/OVA/preview skew).
                 if (monthDateOk && titleOk && noConflicts)
@@ -444,24 +454,60 @@ public sealed partial class ScryerReleaseResolver
         return null;
     }
 
-    private bool HasConflictingTvdb(int anidbEpisodeId, int? scryerTvdbEpisodeId)
+    private bool HasConflictingTvdb(int anidbEpisodeId, int? scryerTvdbEpisodeId, int? scryerTvdbSeriesId)
     {
         if (scryerTvdbEpisodeId is not > 0 || TryGetTvdbSource() is not { } tvdbSrc)
             return false;
-        var xrefs = _metadataService.GetEpisodeCrossReferences(anidbEpisodeId, tvdbSrc);
-        if (xrefs.Count == 0)
-            return false;
-        return !xrefs.Any(x => x.ProviderID is { } pid && pid.TryGetNumericID<int>(out var id) && id == scryerTvdbEpisodeId.Value);
+        return HasConflictingProviderXref(
+            _metadataService.GetEpisodeCrossReferences(anidbEpisodeId, tvdbSrc),
+            scryerTvdbEpisodeId.Value,
+            scryerTvdbSeriesId);
     }
 
-    private bool HasConflictingTmdb(int anidbEpisodeId, int? scryerTmdbEpisodeId)
+    private bool HasConflictingTmdb(int anidbEpisodeId, int? scryerTmdbEpisodeId, int? scryerTmdbSeriesId)
     {
         if (scryerTmdbEpisodeId is not > 0)
             return false;
-        var xrefs = _metadataService.GetEpisodeCrossReferences(anidbEpisodeId, MetadataSource.TMDB);
+        return HasConflictingProviderXref(
+            _metadataService.GetEpisodeCrossReferences(anidbEpisodeId, MetadataSource.TMDB),
+            scryerTmdbEpisodeId.Value,
+            scryerTmdbSeriesId);
+    }
+
+    private static bool HasConflictingProviderXref(
+        IReadOnlyList<IMetadataEpisodeCrossReference> xrefs,
+        int expectedEpisodeId,
+        int? expectedParentSeriesId)
+    {
         if (xrefs.Count == 0)
             return false;
-        return !xrefs.Any(x => x.ProviderID is { } pid && pid.TryGetNumericID<int>(out var id) && id == scryerTmdbEpisodeId.Value);
+
+        var relevantIds = new List<int>(xrefs.Count);
+        foreach (var xref in xrefs)
+        {
+            // Shoko v6 can emit placeholder episode xrefs with ProviderID = 0/empty when a series is linked
+            // to a provider show but individual episodes are unmapped; ignore non-positive IDs.
+            if (xref.ProviderID is not { } pid || !pid.TryGetNumericID<int>(out var id) || id <= 0)
+                continue;
+
+            // Ignore xrefs belonging to a different provider show (e.g. Shoko links an OVA AniDB entry
+            // to its standalone TMDB show while Scryer/TVDB groups it under the parent TV show's TMDB ID).
+            if (expectedParentSeriesId is > 0
+                && xref.ProviderParentID is { } parentPid
+                && parentPid.TryGetNumericID<int>(out var parentId)
+                && parentId > 0
+                && parentId != expectedParentSeriesId.Value)
+            {
+                continue;
+            }
+
+            relevantIds.Add(id);
+        }
+
+        if (relevantIds.Count == 0)
+            return false;
+
+        return !relevantIds.Contains(expectedEpisodeId);
     }
 
     private async Task<string> FetchMissingAnidbSeriesAsync(
