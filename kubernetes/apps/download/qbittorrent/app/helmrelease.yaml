@@ -122,6 +122,15 @@ spec:
                 port: *port
 
     persistence:
+      incomplete:
+        type: persistentVolumeClaim
+        suffix: incomplete
+        accessMode: ReadWriteOnce
+        size: 150Gi
+        storageClass: miroir-local-discard
+        globalMounts:
+          - path: /incomplete
+
       media:
         type: nfs
         server: 192.168.1.36
