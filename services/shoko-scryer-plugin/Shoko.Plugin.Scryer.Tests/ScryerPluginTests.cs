@@ -749,6 +749,105 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2DisambiguatesCompleteMovieFromSplitPartsAndSameDaySpecials()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        // AniDB 6171 (Evangelion 2.22): Complete Movie (#1), Part 1 of 2 (#2), Part 2 of 2 (#3), and Making Of (S2) all share 2009-06-27.
+        var completeMovie = new Mock<IAnidbEpisode>();
+        completeMovie.SetupGet(e => e.AnidbAnimeID).Returns(6171);
+        completeMovie.SetupGet(e => e.AnidbID).Returns(104726);
+        completeMovie.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        completeMovie.SetupGet(e => e.EpisodeNumber).Returns(1);
+        completeMovie.SetupGet(e => e.Title).Returns("Complete Movie");
+        completeMovie.SetupGet(e => e.Titles).Returns([]);
+        completeMovie.SetupGet(e => e.AirDate).Returns(new DateOnly(2009, 6, 27));
+
+        var part1 = new Mock<IAnidbEpisode>();
+        part1.SetupGet(e => e.AnidbAnimeID).Returns(6171);
+        part1.SetupGet(e => e.AnidbID).Returns(119854);
+        part1.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        part1.SetupGet(e => e.EpisodeNumber).Returns(2);
+        part1.SetupGet(e => e.Title).Returns("Part 1 of 2");
+        part1.SetupGet(e => e.Titles).Returns([]);
+        part1.SetupGet(e => e.AirDate).Returns(new DateOnly(2009, 6, 27));
+
+        var makingOf = new Mock<IAnidbEpisode>();
+        makingOf.SetupGet(e => e.AnidbAnimeID).Returns(6171);
+        makingOf.SetupGet(e => e.AnidbID).Returns(177846);
+        makingOf.SetupGet(e => e.Type).Returns(EpisodeType.Special);
+        makingOf.SetupGet(e => e.EpisodeNumber).Returns(2);
+        makingOf.SetupGet(e => e.Title).Returns("Rebuild of Evangelion 2.02 (Making Of)");
+        makingOf.SetupGet(e => e.Titles).Returns([]);
+        makingOf.SetupGet(e => e.AirDate).Returns(new DateOnly(2009, 6, 27));
+
+        var evaHa = new Mock<IAnidbAnime>();
+        evaHa.SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        evaHa.SetupGet(s => s.Episodes).Returns([completeMovie.Object, part1.Object, makingOf.Object]);
+        evaHa.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        evaHa.As<ISeries>().SetupGet(s => s.Episodes).Returns([completeMovie.Object, part1.Object, makingOf.Object]);
+
+        var haGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "6171");
+        var joToHa = new Mock<IRelatedMetadata<ISeries, ISeries>>();
+        joToHa.SetupGet(r => r.Source).Returns(MetadataSource.AniDB);
+        joToHa.SetupGet(r => r.RelatedID).Returns(haGuid);
+        joToHa.SetupGet(r => r.RelationType).Returns(RelationType.Sequel);
+
+        var evaJo = new Mock<IAnidbAnime>();
+        evaJo.SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        evaJo.SetupGet(s => s.Episodes).Returns([]);
+        evaJo.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.Movie);
+        evaJo.As<ISeries>().SetupGet(s => s.Episodes).Returns([]);
+        evaJo.As<ISeries>().SetupGet(s => s.RelatedSeries).Returns([joToHa.Object]);
+
+        var joGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "4847");
+        var tvToJo = new Mock<IRelatedMetadata<ISeries, ISeries>>();
+        tvToJo.SetupGet(r => r.Source).Returns(MetadataSource.AniDB);
+        tvToJo.SetupGet(r => r.RelatedID).Returns(joGuid);
+        tvToJo.SetupGet(r => r.RelationType).Returns(RelationType.AlternativeVersion);
+
+        var evaTv = new Mock<IAnidbAnime>();
+        evaTv.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        evaTv.SetupGet(s => s.Episodes).Returns([]);
+        evaTv.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        evaTv.As<ISeries>().SetupGet(s => s.Episodes).Returns([]);
+        evaTv.As<ISeries>().SetupGet(s => s.RelatedSeries).Returns([tvToJo.Object]);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "22"))).Returns(evaTv.Object);
+        meta.Setup(m => m.GetSeries(joGuid)).Returns(evaJo.Object);
+        meta.Setup(m => m.GetSeries(haGuid)).Returns(evaHa.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        var movieFile = new ScryerMatchedFile(
+            "t1", "Neon Genesis Evangelion", 1995, "mf04", "/mnt/disk/media/anime/NGE/Specials/S00E04.mkv", 100, "2160p", "BluRay", "Furiseto",
+            [22], "70350", 890,
+            [new ScryerEpisodeMatch("e04", 0, 4, null, "Evangelion: 2.22 - You Can (Not) Advance", "2009-06-26", null, 960461)]);
+
+        var makingOfFile = new ScryerMatchedFile(
+            "t1", "Neon Genesis Evangelion", 1995, "mf99", "/mnt/disk/media/anime/NGE/Specials/S00E99.mkv", 100, "1080p", "BluRay", "Grp",
+            [22], "70350", 890,
+            [new ScryerEpisodeMatch("e99", 0, 99, null, "Rebuild of Evangelion 2.02 (Making Of)", "2009-06-27", null, null)]);
+
+        var rMovie = await resolver.ResolveAsync(movieFile, new ScryerSettings(), CancellationToken.None);
+        var rBonus = await resolver.ResolveAsync(makingOfFile, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(rMovie.Matches);
+        Assert.Equal(6171, rMovie.Matches[0].AnidbAnimeId);
+        Assert.Equal(104726, rMovie.Matches[0].AnidbEpisodeId);
+        Assert.Equal("related-movie-complete-airdate", rMovie.Matches[0].Method);
+
+        Assert.Single(rBonus.Matches);
+        Assert.Equal(6171, rBonus.Matches[0].AnidbAnimeId);
+        Assert.Equal(177846, rBonus.Matches[0].AnidbEpisodeId);
+        Assert.Equal("related-title-airdate", rBonus.Matches[0].Method);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([

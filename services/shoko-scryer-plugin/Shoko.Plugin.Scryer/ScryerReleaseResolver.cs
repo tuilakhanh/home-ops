@@ -44,7 +44,9 @@ public sealed partial class ScryerReleaseResolver
         List<(int AnimeId, int EpId)> EpNumDateMatches,
         List<(int AnimeId, int EpId)> SingleSeasonMatches,
         List<(int AnimeId, int EpId)> SpecialAirDateMatches,
+        List<(int AnimeId, int EpId)> MovieCompleteAirDateMatches,
         List<(int AnimeId, int EpId)> SpecialAirDateWideMatches,
+        List<(int AnimeId, int EpId)> MovieCompleteAirDateWideMatches,
         List<(int AnimeId, int EpId)> SpecialTvEpisodeAirDateMatches);
 
     private static MetadataSource? TryGetTvdbSource()
@@ -286,7 +288,9 @@ public sealed partial class ScryerReleaseResolver
         var epNumDateMatches = new List<(int AnimeId, int EpId)>();
         var singleSeasonMatches = new List<(int AnimeId, int EpId)>();
         var specialAirDateMatches = new List<(int AnimeId, int EpId)>();
+        var movieCompleteAirDateMatches = new List<(int AnimeId, int EpId)>();
         var specialAirDateWideMatches = new List<(int AnimeId, int EpId)>();
+        var movieCompleteAirDateWideMatches = new List<(int AnimeId, int EpId)>();
         var specialTvEpisodeAirDateMatches = new List<(int AnimeId, int EpId)>();
 
         var wantRegular = ep.SeasonNumber > 0;
@@ -383,6 +387,21 @@ public sealed partial class ScryerReleaseResolver
                         specialAirDateMatches.Add((animeId, epId));
                     if (monthDateOk)
                         specialAirDateWideMatches.Add((animeId, epId));
+
+                    // AniDB movies often carry "Complete Movie" (#1) alongside "Part 1 of 2" (#2), "Part 2 of 2" (#3),
+                    // and same-day specials sharing the theatrical release date. Prefer #1 ("Complete Movie") when
+                    // special-airdate is ambiguous and the Scryer special title is not itself a split part or bonus.
+                    if (series.Type == AnimeType.Movie
+                        && anidbEp.Type == EpisodeType.Episode
+                        && anidbEp.EpisodeNumber == 1
+                        && EpisodeHasNormalizedTitle(anidbEp, "complete movie")
+                        && !LooksLikeSplitPartOrBonusTitle(normTitle))
+                    {
+                        if (strictDateOk)
+                            movieCompleteAirDateMatches.Add((animeId, epId));
+                        if (monthDateOk)
+                            movieCompleteAirDateWideMatches.Add((animeId, epId));
+                    }
                 }
 
                 // 2g: Episode 0 / prologue listed in TVDB Season 00 but numbered as regular Episode #1 on AniDB TV series (strict ±1 day).
@@ -403,7 +422,9 @@ public sealed partial class ScryerReleaseResolver
             epNumDateMatches,
             singleSeasonMatches,
             specialAirDateMatches,
+            movieCompleteAirDateMatches,
             specialAirDateWideMatches,
+            movieCompleteAirDateWideMatches,
             specialTvEpisodeAirDateMatches);
     }
 
@@ -438,9 +459,17 @@ public sealed partial class ScryerReleaseResolver
         if (distinctSpecialDate.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialDate[0].AnimeId, distinctSpecialDate[0].EpId, $"{methodPrefix}special-airdate");
 
+        var distinctMovieComplete = scan.MovieCompleteAirDateMatches.Distinct().ToList();
+        if (distinctMovieComplete.Count == 1)
+            return new ResolvedAnidbEpisode(distinctMovieComplete[0].AnimeId, distinctMovieComplete[0].EpId, $"{methodPrefix}movie-complete-airdate");
+
         var distinctSpecialDateWide = scan.SpecialAirDateWideMatches.Distinct().ToList();
         if (distinctSpecialDateWide.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialDateWide[0].AnimeId, distinctSpecialDateWide[0].EpId, $"{methodPrefix}special-airdate");
+
+        var distinctMovieCompleteWide = scan.MovieCompleteAirDateWideMatches.Distinct().ToList();
+        if (distinctMovieCompleteWide.Count == 1)
+            return new ResolvedAnidbEpisode(distinctMovieCompleteWide[0].AnimeId, distinctMovieCompleteWide[0].EpId, $"{methodPrefix}movie-complete-airdate");
 
         return null;
     }
@@ -649,6 +678,18 @@ public sealed partial class ScryerReleaseResolver
         var lowered = title.Trim().ToLowerInvariant().Replace("&", " and ");
         var cleaned = NonAlphaNumRegex().Replace(lowered, " ");
         return MultiSpaceRegex().Replace(cleaned, " ").Trim();
+    }
+
+    private static bool LooksLikeSplitPartOrBonusTitle(string normTitle)
+    {
+        if (string.IsNullOrEmpty(normTitle))
+            return false;
+        return normTitle.Contains("part 1 of", StringComparison.Ordinal)
+            || normTitle.Contains("part 2 of", StringComparison.Ordinal)
+            || normTitle.Contains("part 3 of", StringComparison.Ordinal)
+            || normTitle.Contains("making of", StringComparison.Ordinal)
+            || normTitle.Contains("omitted scene", StringComparison.Ordinal)
+            || normTitle.Contains("trailer", StringComparison.Ordinal);
     }
 
     private static DateOnly? TryParseAirDate(string? value)
