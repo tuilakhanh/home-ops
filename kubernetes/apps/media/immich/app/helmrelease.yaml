@@ -24,7 +24,7 @@ spec:
             image:
               repository: ghcr.io/immich-app/immich-server
               # renovate: datasource=github-releases depName=immich-app/immich
-              tag: v4.0.0@sha256:be19f9297929c2cc44693ec9740d58ea005bdbd18b3de9a60e63716c62e1550b
+              tag: v4.0.1@sha256:beddd332b338ed8258c10b2131f757ce6207f4f29ff5989510e3be1e5cea45ee
             env:
               IMMICH_LOG_LEVEL: log
               REDIS_HOSTNAME: "immich-valkey.media.svc.cluster.local"
@@ -76,7 +76,7 @@ spec:
           app:
             image:
               repository: ghcr.io/immich-app/immich-machine-learning
-              tag: v4.0.0-openvino@sha256:3dc8831f8b3ce22078011682a64a1ca31b8763158ef5d8ce5df28ed91e1e2cd9
+              tag: v4.0.1-openvino@sha256:d67059db8d03633cb411f478d82767de73dc8dd5aa2c7c8b3186c5c495e97a3b
             env:
               MACHINE_LEARNING_HTTP_KEEPALIVE_TIMEOUT_S: "0"
               HF_HOME: /cache/hf
