@@ -1,0 +1,193 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app silo
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      silo:
+        strategy: Recreate
+        pod:
+          resourceClaims:
+            - name: gpu
+              resourceClaimTemplateName: silo-gpu
+        containers:
+          app:
+            # Run the binary directly to skip s6-overlay and stay non-root
+            command: ["silo"]
+            image:
+              repository: ghcr.io/silo-server/silo-server
+              tag: latest
+            env:
+              MODE: integrated
+              PORT: "8080"
+              JF_PORT: "8096"
+              HOME: /tmp
+              SILO_PUBLIC_URL: "https://silo.tuilakhanh.id.vn"
+              SILO_TRUSTED_PROXIES: "10.69.0.0/16,127.0.0.0/8"
+              SILO_PLUGIN_CACHE_DIR: /var/lib/silo/plugins
+              SILO_ARTWORK_STORAGE: local
+              SILO_ARTWORK_PATH: /var/lib/silo/artwork
+              SILO_TRANSCODE_DIR: /tmp/silo-transcode
+              SILO_HW_ACCEL: vaapi
+              SILO_HW_DEVICE: /dev/dri/renderD128
+              POSTGRES_TUNE: "off"
+              REDIS_URL: redis://127.0.0.1:6379
+              DATABASE_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: '{{ .Release.Name }}-postgres'
+                    key: url
+            envFrom:
+              - secretRef:
+                  name: silo-secret
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/health
+                    port: &port 8080
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/ready
+                    port: *port
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/health
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+            securityContext: &contSec
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: ["ALL"]}
+            resources:
+              claims:
+                - name: gpu
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                memory: 4Gi
+
+          valkey:
+            image:
+              repository: ghcr.io/valkey-io/valkey
+              tag: 9.1.1
+            args:
+              - "--save"
+              - ""
+              - "--appendonly"
+              - "no"
+            probes:
+              liveness: &valkeyProbes
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - "valkey-cli ping | grep PONG"
+                  initialDelaySeconds: 5
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness: *valkeyProbes
+              startup: *valkeyProbes
+            securityContext: *contSec
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        supplementalGroups: [44, 109]
+      terminationGracePeriodSeconds: 120
+
+    service:
+      app:
+        controller: silo
+        ports:
+          http:
+            port: *port
+          jellyfin:
+            port: 8096
+
+    route:
+      app:
+        parentRefs:
+          - name: envoy-external
+            namespace: network
+        hostnames:
+          - "{{ .Release.Name }}.tuilakhanh.id.vn"
+        rules:
+          - backendRefs:
+              - identifier: app
+                port: *port
+
+    persistence:
+      data:
+        size: 60Gi
+        accessMode: ReadWriteOnce
+        storageClass: miroir-local
+        advancedMounts:
+          silo:
+            app:
+              - path: /var/lib/silo
+
+      drive:
+        type: nfs
+        server: 192.168.1.36
+        path: /mnt/disk
+        advancedMounts:
+          silo:
+            app:
+              - path: /mount/disk/
+                readOnly: true
+
+      tmpfs:
+        type: emptyDir
+        advancedMounts:
+          silo:
+            app:
+              - path: /tmp
+                subPath: tmp
+              - path: /tmp/silo-transcode
+                subPath: transcode
+            valkey:
+              - path: /data
+                subPath: valkey

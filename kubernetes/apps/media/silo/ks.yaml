@@ -1,0 +1,27 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/kustomization-kustomize-v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: silo
+spec:
+  components:
+    - ../../../../components/gpu
+    - ../../../../components/cnpg/app-template
+  dependsOn:
+    - name: intel-gpu-resource-driver
+      namespace: kube-system
+    - name: postgres-cluster
+      namespace: database
+  interval: 30m
+  path: ./kubernetes/apps/media/silo/app
+  postBuild:
+    substitute:
+      APP: silo
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: silo
+  targetNamespace: media
+  timeout: 10m
+  wait: false
