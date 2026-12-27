@@ -18,6 +18,7 @@ spec:
   postBuild:
     substitute:
       APP: silo
+      DATABASE_EXTENSIONS: '[{"name":"vector"},{"name":"pg_trgm"}]'
   prune: true
   sourceRef:
     kind: ExternalArtifact
