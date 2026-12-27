@@ -848,6 +848,113 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2AutoRefreshesStaleAiringAnidbSeriesForNewlyAiredEpisodeAndRespectsCooldown()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        // Finished S1 series (ended 2021) must NOT be force-refreshed.
+        var s1Series = new Mock<IAnidbAnime>();
+        s1Series.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        s1Series.SetupGet(s => s.Episodes).Returns([]);
+        s1Series.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        s1Series.As<ISeries>().SetupGet(s => s.Episodes).Returns([]);
+        s1Series.As<ISeries>().SetupGet(s => s.EndDate).Returns(new PartialDateOnly(2021, 3, 30));
+
+        // Ongoing S2 series (EndDate == null) initially stale (missing Ep 13).
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var yesterday = today.AddDays(-1);
+
+        var ep12 = new Mock<IAnidbEpisode>();
+        ep12.SetupGet(e => e.AnidbAnimeID).Returns(19433);
+        ep12.SetupGet(e => e.AnidbID).Returns(318870);
+        ep12.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ep12.SetupGet(e => e.EpisodeNumber).Returns(12);
+        ep12.SetupGet(e => e.Title).Returns("The King of Devils");
+        ep12.SetupGet(e => e.Titles).Returns([]);
+        ep12.SetupGet(e => e.AirDate).Returns(yesterday.AddDays(-7));
+
+        var ep13 = new Mock<IAnidbEpisode>();
+        ep13.SetupGet(e => e.AnidbAnimeID).Returns(19433);
+        ep13.SetupGet(e => e.AnidbID).Returns(320743);
+        ep13.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+        ep13.SetupGet(e => e.EpisodeNumber).Returns(13);
+        ep13.SetupGet(e => e.Title).Returns("Final Declaration");
+        ep13.SetupGet(e => e.Titles).Returns([]);
+        ep13.SetupGet(e => e.AirDate).Returns(yesterday);
+
+        var staleS2 = new Mock<IAnidbAnime>();
+        staleS2.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        staleS2.SetupGet(s => s.Episodes).Returns([ep12.Object]);
+        staleS2.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        staleS2.As<ISeries>().SetupGet(s => s.Episodes).Returns([ep12.Object]);
+        staleS2.As<ISeries>().SetupGet(s => s.EndDate).Returns((PartialDateOnly?)null);
+
+        var freshS2 = new Mock<IAnidbAnime>();
+        freshS2.SetupGet(s => s.Title).Returns("Black Clover 2nd Season");
+        freshS2.SetupGet(s => s.Type).Returns(AnimeType.TV);
+        freshS2.SetupGet(s => s.Episodes).Returns([ep12.Object, ep13.Object]);
+        freshS2.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TV);
+        freshS2.As<ISeries>().SetupGet(s => s.Episodes).Returns([ep12.Object, ep13.Object]);
+        freshS2.As<ISeries>().SetupGet(s => s.EndDate).Returns((PartialDateOnly?)null);
+
+        var s1Guid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "12665");
+        var s2Guid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "19433");
+
+        ISeries currentS2 = staleS2.Object;
+        meta.Setup(m => m.GetSeries(s1Guid)).Returns(s1Series.Object);
+        meta.Setup(m => m.GetSeries(s2Guid)).Returns(() => currentS2);
+
+        anidb.Setup(a => a.RefreshAnimeByID(
+                19433,
+                AnidbRefreshMethod.Remote | AnidbRefreshMethod.IgnoreTimeCheck,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                currentS2 = freshS2.Object;
+                return freshS2.Object;
+            });
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        var ep13File = new ScryerMatchedFile(
+            "t1", "Black Clover", 2017, "mf13", "/mnt/disk/media/anime/Black Clover/Season 02/S02E13.mkv", 100, "1080p", "WEB-DL", "AnoZu",
+            [12665, 19433], "331753", 73223,
+            [new ScryerEpisodeMatch("e13", 2, 13, 183, "Final Declaration", yesterday.ToString("yyyy-MM-dd"), null, null)]);
+
+        var r13 = await resolver.ResolveAsync(ep13File, new ScryerSettings { AutoRefreshMissingAnidb = true }, CancellationToken.None);
+
+        Assert.False(r13.WaitingForMetadataRefresh);
+        Assert.Single(r13.Matches);
+        Assert.Equal(19433, r13.Matches[0].AnidbAnimeId);
+        Assert.Equal(320743, r13.Matches[0].AnidbEpisodeId);
+        Assert.Equal("title-airdate", r13.Matches[0].Method);
+
+        // Only ongoing 19433 was refreshed, never finished 12665.
+        anidb.Verify(a => a.RefreshAnimeByID(
+            19433,
+            AnidbRefreshMethod.Remote | AnidbRefreshMethod.IgnoreTimeCheck,
+            It.IsAny<CancellationToken>()), Times.Once);
+        anidb.Verify(a => a.RefreshAnimeByID(12665, It.IsAny<AnidbRefreshMethod>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // Cooldown guard: a second unresolved episode (Ep 14) on 19433 within 6h must NOT call AniDB HTTP again.
+        var ep14File = new ScryerMatchedFile(
+            "t1", "Black Clover", 2017, "mf14", "/mnt/disk/media/anime/Black Clover/Season 02/S02E14.mkv", 100, "1080p", "WEB-DL", "AnoZu",
+            [12665, 19433], "331753", 73223,
+            [new ScryerEpisodeMatch("e14", 2, 14, 184, "Unlisted Future Ep", today.ToString("yyyy-MM-dd"), null, null)]);
+
+        var r14 = await resolver.ResolveAsync(ep14File, new ScryerSettings { AutoRefreshMissingAnidb = true }, CancellationToken.None);
+        Assert.Empty(r14.Matches);
+        anidb.Verify(a => a.RefreshAnimeByID(
+            19433,
+            AnidbRefreshMethod.Remote | AnidbRefreshMethod.IgnoreTimeCheck,
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([

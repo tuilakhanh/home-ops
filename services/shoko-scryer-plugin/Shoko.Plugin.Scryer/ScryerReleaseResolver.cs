@@ -27,13 +27,20 @@ public sealed partial class ScryerReleaseResolver
     private readonly IAnidbService _anidbService;
     private readonly ILogger<ScryerReleaseResolver> _logger;
     private readonly ConcurrentDictionary<int, DateTimeOffset> _refreshCooldowns = new();
+    private readonly ConcurrentDictionary<int, DateTimeOffset> _staleRefreshCooldowns = new();
     private readonly ConcurrentDictionary<int, Task<RefreshAttemptResult>> _inFlightRefreshes = new();
     private readonly object _cooldownLock = new();
 
     private const AnidbRefreshMethod MissingAnidbRefreshMethod =
         AnidbRefreshMethod.Default | AnidbRefreshMethod.PreferCacheOverRemote;
 
+    private const AnidbRefreshMethod StaleAiringAnidbRefreshMethod =
+        AnidbRefreshMethod.Remote | AnidbRefreshMethod.IgnoreTimeCheck;
+
+    private static readonly TimeSpan StaleRefreshCooldown = TimeSpan.FromHours(6);
+
     private const int MaxRelatedAutoRefresh = 5;
+    private const int MaxStaleAiringAutoRefresh = 2;
 
     private sealed record RefreshAttemptResult(IAnidbAnime? Anime, bool HttpBanned, bool Failed);
 
@@ -186,6 +193,36 @@ public sealed partial class ScryerReleaseResolver
         // checked ONLY after related Movies/OVAs/Specials so a movie airing near a TV episode never collides.
         if (TryPickSpecialTvPrologueMatch(primaryScan, methodPrefix: string.Empty) is { } prologuePrimary)
             return (prologuePrimary, false, null);
+
+        // Tier 2d: Stale airing-series auto-refresh.
+        // For newly aired episodes of ongoing series (e.g. weekly simulcasts), Shoko's cached AniDB anime XML
+        // may not yet list the brand-new episode. Force-refresh only ongoing/recently-ended candidate series
+        // (capped and protected by a 6h per-anime cooldown) and re-scan once.
+        if (settings.AutoRefreshMissingAnidb
+            && !settings.DryRun
+            && IsRecentEpisodeAirDate(TryParseAirDate(ep.AirDate)))
+        {
+            var staleCandidateIds = SelectStaleAiringCandidateIds(scryerFile.AnidbIds, loadedSeries);
+            if (staleCandidateIds.Count > 0)
+            {
+                var refreshedAny = await RefreshStaleAiringAnidbSeriesAsync(staleCandidateIds, loadedSeries, ct);
+                if (refreshedAny)
+                {
+                    var refreshedScan = ScanCandidateSeries(
+                        scryerFile.AnidbIds.Where(loadedSeries.ContainsKey).Select(id => loadedSeries[id]),
+                        ep,
+                        scryerFile.TmdbSeriesId,
+                        scryerTvdbSeriesId,
+                        allowSingleAnidbFallback: scryerFile.AnidbIds.Count == 1);
+
+                    var refreshedHit = TryPickExactIdMatch(refreshedScan, string.Empty)
+                        ?? TryPickCorroboratedMatch(refreshedScan, string.Empty)
+                        ?? TryPickSpecialTvPrologueMatch(refreshedScan, string.Empty);
+                    if (refreshedHit is not null)
+                        return (refreshedHit, false, null);
+                }
+            }
+        }
 
         return (null, false, $"no unique corroborated AniDB episode for S{ep.SeasonNumber:D2}E{ep.EpisodeNumber:D2}");
     }
@@ -581,7 +618,7 @@ public sealed partial class ScryerReleaseResolver
             }
 
             if (ownerTcs is not null)
-                _ = RunSingleflightRefreshAsync(anidbId, ownerTcs);
+                _ = RunSingleflightRefreshAsync(anidbId, MissingAnidbRefreshMethod, ownerTcs);
 
             var result = await task.WaitAsync(ct);
             var seriesGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, anidbId.ToString(CultureInfo.InvariantCulture));
@@ -616,14 +653,105 @@ public sealed partial class ScryerReleaseResolver
         return $"waiting for AniDB metadata [{stillMissingText}]";
     }
 
-    private async Task RunSingleflightRefreshAsync(int anidbId, TaskCompletionSource<RefreshAttemptResult> tcs)
+    private static bool IsRecentEpisodeAirDate(DateOnly? airDate)
+    {
+        if (airDate is null)
+            return true;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        return airDate.Value >= today.AddDays(-30) && airDate.Value <= today.AddDays(7);
+    }
+
+    private static List<int> SelectStaleAiringCandidateIds(
+        IReadOnlyList<int> anidbIds,
+        Dictionary<int, ISeries> loadedSeries)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var cutoff = today.AddDays(-30);
+        var candidates = new List<int>();
+        foreach (var anidbId in anidbIds)
+        {
+            if (!loadedSeries.TryGetValue(anidbId, out var series))
+                continue;
+            if (!IsOngoingOrRecentlyEnded(series, cutoff))
+                continue;
+            candidates.Add(anidbId);
+            if (candidates.Count >= MaxStaleAiringAutoRefresh)
+                break;
+        }
+        return candidates;
+    }
+
+    private static bool IsOngoingOrRecentlyEnded(ISeries series, DateOnly cutoff)
+    {
+        if (series.EndDate is not { } end)
+            return true;
+        var endYear = end.Year;
+        var endMonth = end.Month ?? 12;
+        var endDay = end.Day ?? DateTime.DaysInMonth(endYear, endMonth);
+        return new DateOnly(endYear, endMonth, Math.Min(endDay, DateTime.DaysInMonth(endYear, endMonth))) >= cutoff;
+    }
+
+    private async Task<bool> RefreshStaleAiringAnidbSeriesAsync(
+        IReadOnlyList<int> staleAnidbIds,
+        Dictionary<int, ISeries> loadedSeries,
+        CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var refreshedAny = false;
+
+        foreach (var anidbId in staleAnidbIds)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            Task<RefreshAttemptResult> task;
+            TaskCompletionSource<RefreshAttemptResult>? ownerTcs = null;
+            lock (_cooldownLock)
+            {
+                if (_inFlightRefreshes.TryGetValue(anidbId, out var existing))
+                {
+                    task = existing;
+                }
+                else if (_staleRefreshCooldowns.TryGetValue(anidbId, out var nextAllowed) && nextAllowed > now)
+                {
+                    continue;
+                }
+                else
+                {
+                    // Stamp cooldown upfront so concurrent/repeated attempts never spam AniDB HTTP.
+                    _staleRefreshCooldowns[anidbId] = now.Add(StaleRefreshCooldown);
+                    ownerTcs = new TaskCompletionSource<RefreshAttemptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    task = ownerTcs.Task;
+                    _inFlightRefreshes[anidbId] = task;
+                }
+            }
+
+            if (ownerTcs is not null)
+                _ = RunSingleflightRefreshAsync(anidbId, StaleAiringAnidbRefreshMethod, ownerTcs);
+
+            var result = await task.WaitAsync(ct);
+            var seriesGuid = new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, anidbId.ToString(CultureInfo.InvariantCulture));
+            var refreshedSeries = _metadataService.GetSeries(seriesGuid) ?? result.Anime;
+            if (refreshedSeries is not null)
+            {
+                loadedSeries[anidbId] = refreshedSeries;
+                refreshedAny = true;
+            }
+        }
+
+        return refreshedAny;
+    }
+
+    private async Task RunSingleflightRefreshAsync(
+        int anidbId,
+        AnidbRefreshMethod refreshMethod,
+        TaskCompletionSource<RefreshAttemptResult> tcs)
     {
         RefreshAttemptResult result;
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
-            _logger.LogInformation("Fetching missing AniDB metadata for anime {AnidbId} via IAnidbService...", anidbId);
-            var anime = await _anidbService.RefreshAnimeByID(anidbId, MissingAnidbRefreshMethod, cts.Token);
+            _logger.LogInformation("Fetching AniDB metadata for anime {AnidbId} via IAnidbService ({Method})...", anidbId, refreshMethod);
+            var anime = await _anidbService.RefreshAnimeByID(anidbId, refreshMethod, cts.Token);
             if (anime is not null)
             {
                 _logger.LogInformation("Fetched AniDB metadata for anime {AnidbId} ({Title}).", anidbId, anime.Title);
