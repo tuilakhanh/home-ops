@@ -1,0 +1,21 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/kustomization-kustomize-v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fluxer
+spec:
+  components:
+    - ../../../../components/cnpg/app
+  interval: 30m
+  path: ./kubernetes/apps/default/fluxer/app
+  postBuild:
+    substitute:
+      APP: fluxer
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: fluxer
+  targetNamespace: default
+  timeout: 15m
+  wait: false

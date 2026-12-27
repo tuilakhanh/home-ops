@@ -12,6 +12,7 @@ resources:
   - ./cs-agent/ks.yaml
   - ./namespace.yaml
   - ./cyberchef/ks.yaml
+  - ./fluxer/ks.yaml
   - ./it-tools/ks.yaml
   - ./rss-forwarder/ks.yaml
   - ./sws/ks.yaml
