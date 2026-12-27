@@ -23,5 +23,9 @@ spec:
   login: true
   superuser: false
   databaseRoleReclaimPolicy: delete
-  passwordSecret:
-    name: postgres-fluxer-password
+  password:
+    mode: generate
+    secret: postgres-fluxer-password
+    criteria:
+      length: 32
+      symbols: 0

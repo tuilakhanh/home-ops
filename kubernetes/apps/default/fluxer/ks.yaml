@@ -31,8 +31,8 @@ metadata:
   name: fluxer
 spec:
   dependsOn:
-    - name: fluxer-db
-      namespace: default
+    - name: fluxer-db-secret
+      namespace: database
   interval: 30m
   path: ./kubernetes/apps/default/fluxer/app
   postBuild:
