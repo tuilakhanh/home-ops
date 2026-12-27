@@ -51,8 +51,10 @@ public sealed partial class ScryerReleaseResolver
         List<(int AnimeId, int EpId)> EpNumDateMatches,
         List<(int AnimeId, int EpId)> SingleSeasonMatches,
         List<(int AnimeId, int EpId)> SpecialAirDateMatches,
+        List<(int AnimeId, int EpId)> SpecialPartAirDateMatches,
         List<(int AnimeId, int EpId)> MovieCompleteAirDateMatches,
         List<(int AnimeId, int EpId)> SpecialAirDateWideMatches,
+        List<(int AnimeId, int EpId)> SpecialPartAirDateWideMatches,
         List<(int AnimeId, int EpId)> MovieCompleteAirDateWideMatches,
         List<(int AnimeId, int EpId)> SpecialTvEpisodeAirDateMatches);
 
@@ -325,13 +327,16 @@ public sealed partial class ScryerReleaseResolver
         var epNumDateMatches = new List<(int AnimeId, int EpId)>();
         var singleSeasonMatches = new List<(int AnimeId, int EpId)>();
         var specialAirDateMatches = new List<(int AnimeId, int EpId)>();
+        var specialPartAirDateMatches = new List<(int AnimeId, int EpId)>();
         var movieCompleteAirDateMatches = new List<(int AnimeId, int EpId)>();
         var specialAirDateWideMatches = new List<(int AnimeId, int EpId)>();
+        var specialPartAirDateWideMatches = new List<(int AnimeId, int EpId)>();
         var movieCompleteAirDateWideMatches = new List<(int AnimeId, int EpId)>();
         var specialTvEpisodeAirDateMatches = new List<(int AnimeId, int EpId)>();
 
         var wantRegular = ep.SeasonNumber > 0;
         var normTitle = NormalizeTitle(ep.Title);
+        var scryerPartNumber = !wantRegular ? TryExtractPartNumber(normTitle) : null;
         var parsedAirDate = TryParseAirDate(ep.AirDate);
 
         foreach (var series in candidateSeries)
@@ -425,6 +430,16 @@ public sealed partial class ScryerReleaseResolver
                     if (monthDateOk)
                         specialAirDateWideMatches.Add((animeId, epId));
 
+                    // Multi-part AniDB TV Specials / OVAs (e.g. Nekomonogatari Kuro: #1 "TV Special", #2..#5 "Part 1 of 4".."Part 4 of 4")
+                    // share a single broadcast air date; match by extracted part number ("Tsubasa Family - Part 1" -> "Part 1 of 4").
+                    if (scryerPartNumber is > 0 && EpisodeHasPartNumberTitle(anidbEp, scryerPartNumber.Value))
+                    {
+                        if (strictDateOk)
+                            specialPartAirDateMatches.Add((animeId, epId));
+                        if (monthDateOk)
+                            specialPartAirDateWideMatches.Add((animeId, epId));
+                    }
+
                     // AniDB movies often carry "Complete Movie" (#1) alongside "Part 1 of 2" (#2), "Part 2 of 2" (#3),
                     // and same-day specials sharing the theatrical release date. Prefer #1 ("Complete Movie") when
                     // special-airdate is ambiguous and the Scryer special title is not itself a split part or bonus.
@@ -459,8 +474,10 @@ public sealed partial class ScryerReleaseResolver
             epNumDateMatches,
             singleSeasonMatches,
             specialAirDateMatches,
+            specialPartAirDateMatches,
             movieCompleteAirDateMatches,
             specialAirDateWideMatches,
+            specialPartAirDateWideMatches,
             movieCompleteAirDateWideMatches,
             specialTvEpisodeAirDateMatches);
     }
@@ -496,6 +513,10 @@ public sealed partial class ScryerReleaseResolver
         if (distinctSpecialDate.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialDate[0].AnimeId, distinctSpecialDate[0].EpId, $"{methodPrefix}special-airdate");
 
+        var distinctSpecialPart = scan.SpecialPartAirDateMatches.Distinct().ToList();
+        if (distinctSpecialPart.Count == 1)
+            return new ResolvedAnidbEpisode(distinctSpecialPart[0].AnimeId, distinctSpecialPart[0].EpId, $"{methodPrefix}special-part-airdate");
+
         var distinctMovieComplete = scan.MovieCompleteAirDateMatches.Distinct().ToList();
         if (distinctMovieComplete.Count == 1)
             return new ResolvedAnidbEpisode(distinctMovieComplete[0].AnimeId, distinctMovieComplete[0].EpId, $"{methodPrefix}movie-complete-airdate");
@@ -503,6 +524,10 @@ public sealed partial class ScryerReleaseResolver
         var distinctSpecialDateWide = scan.SpecialAirDateWideMatches.Distinct().ToList();
         if (distinctSpecialDateWide.Count == 1)
             return new ResolvedAnidbEpisode(distinctSpecialDateWide[0].AnimeId, distinctSpecialDateWide[0].EpId, $"{methodPrefix}special-airdate");
+
+        var distinctSpecialPartWide = scan.SpecialPartAirDateWideMatches.Distinct().ToList();
+        if (distinctSpecialPartWide.Count == 1)
+            return new ResolvedAnidbEpisode(distinctSpecialPartWide[0].AnimeId, distinctSpecialPartWide[0].EpId, $"{methodPrefix}special-part-airdate");
 
         var distinctMovieCompleteWide = scan.MovieCompleteAirDateWideMatches.Distinct().ToList();
         if (distinctMovieCompleteWide.Count == 1)
@@ -808,6 +833,37 @@ public sealed partial class ScryerReleaseResolver
         return MultiSpaceRegex().Replace(cleaned, " ").Trim();
     }
 
+    private static int? TryExtractPartNumber(string normTitle)
+    {
+        if (string.IsNullOrEmpty(normTitle))
+            return null;
+        var m = PartNumberRegex().Match(normTitle);
+        return m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0
+            ? n
+            : null;
+    }
+
+    private static bool EpisodeHasPartNumberTitle(IEpisode ep, int expectedPart)
+    {
+        static bool Matches(string? raw, int part)
+        {
+            var norm = NormalizeTitle(raw);
+            if (string.IsNullOrEmpty(norm))
+                return false;
+            var m = AnidbPartTitleRegex().Match(norm);
+            return m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n == part;
+        }
+
+        if (Matches(ep.Title, expectedPart) || Matches(ep.DefaultTitle?.Value, expectedPart))
+            return true;
+        foreach (var t in ep.Titles)
+        {
+            if (Matches(t.Value, expectedPart))
+                return true;
+        }
+        return false;
+    }
+
     private static bool LooksLikeSplitPartOrBonusTitle(string normTitle)
     {
         if (string.IsNullOrEmpty(normTitle))
@@ -830,4 +886,10 @@ public sealed partial class ScryerReleaseResolver
 
     [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
     private static partial Regex MultiSpaceRegex();
+
+    [GeneratedRegex(@"\bpart\s+(\d+)\b", RegexOptions.Compiled)]
+    private static partial Regex PartNumberRegex();
+
+    [GeneratedRegex(@"^part\s+(\d+)(?:\s+of\s+\d+)?$", RegexOptions.Compiled)]
+    private static partial Regex AnidbPartTitleRegex();
 }

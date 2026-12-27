@@ -955,6 +955,62 @@ public sealed class ScryerPluginTests
     }
 
     [Fact]
+    public async Task Tier2ResolvesMultiPartTvSpecialByPartNumberAndAirDate()
+    {
+        var meta = new Mock<IMetadataService>();
+        var anidb = new Mock<IAnidbService>();
+
+        meta.Setup(m => m.GetCrossReferencesForProviderEntry(It.IsAny<MetadataGuid>())).Returns([]);
+        meta.Setup(m => m.GetEpisodeCrossReferences(It.IsAny<int>(), It.IsAny<MetadataSource>())).Returns([]);
+
+        // Nekomonogatari Kuro (AniDB 9453, TVSpecial): #1 "TV Special", #2..#5 "Part 1 of 4".."Part 4 of 4" all aired 2012-12-31.
+        IAnidbEpisode MakeEp(int id, int num, string title)
+        {
+            var m = new Mock<IAnidbEpisode>();
+            m.SetupGet(e => e.AnidbAnimeID).Returns(9453);
+            m.SetupGet(e => e.AnidbID).Returns(id);
+            m.SetupGet(e => e.Type).Returns(EpisodeType.Episode);
+            m.SetupGet(e => e.EpisodeNumber).Returns(num);
+            m.SetupGet(e => e.Title).Returns(title);
+            m.SetupGet(e => e.Titles).Returns([]);
+            m.SetupGet(e => e.AirDate).Returns(new DateOnly(2012, 12, 31));
+            return m.Object;
+        }
+
+        var eps = new[]
+        {
+            MakeEp(147001, 1, "TV Special"),
+            MakeEp(147002, 2, "Part 1 of 4"),
+            MakeEp(147003, 3, "Part 2 of 4"),
+            MakeEp(147004, 4, "Part 3 of 4"),
+            MakeEp(147005, 5, "Part 4 of 4"),
+        };
+
+        var nekoSeries = new Mock<IAnidbAnime>();
+        nekoSeries.SetupGet(s => s.Type).Returns(AnimeType.TVSpecial);
+        nekoSeries.SetupGet(s => s.Episodes).Returns(eps);
+        nekoSeries.As<ISeries>().SetupGet(s => s.Type).Returns(AnimeType.TVSpecial);
+        nekoSeries.As<ISeries>().SetupGet(s => s.Episodes).Returns(eps);
+
+        meta.Setup(m => m.GetSeries(new MetadataGuid(MetadataSource.AniDB, MetadataEntityType.Series, "9453")))
+            .Returns(nekoSeries.Object);
+
+        var resolver = new ScryerReleaseResolver(meta.Object, anidb.Object, NullLogger<ScryerReleaseResolver>.Instance);
+
+        var filePart3 = new ScryerMatchedFile(
+            "t1", "Monogatari", 2009, "mf5", "/mnt/disk/media/anime/Monogatari/Specials/S00E05.mkv", 100, "1080p", "BluRay", "GSGA",
+            [9453], "102261", 46195,
+            [new ScryerEpisodeMatch("e5", 0, 5, null, "Tsubasa Family - Part 3", "2012-12-31", 907784, 4450837)]);
+
+        var outcome = await resolver.ResolveAsync(filePart3, new ScryerSettings(), CancellationToken.None);
+
+        Assert.Single(outcome.Matches);
+        Assert.Equal(9453, outcome.Matches[0].AnidbAnimeId);
+        Assert.Equal(147004, outcome.Matches[0].AnidbEpisodeId);
+        Assert.Equal("special-part-airdate", outcome.Matches[0].Method);
+    }
+
+    [Fact]
     public void BuildCrossReferencesSplitsMultiEpisodePercentages()
     {
         var refs = ScryerReleaseProvider.BuildCrossReferences([
