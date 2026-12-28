@@ -127,6 +127,104 @@ spec:
               limits:
                 memory: 128Mi
 
+          shoko-sub-sync:
+            image:
+              repository: docker.io/library/python
+              tag: 3.13-alpine
+            command:
+              - python3
+              - -u
+              - -c
+              - |
+                import os, time
+
+                VFS_ROOT = "/var/lib/silo/shoko-vfs"
+                VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".avi", ".webm", ".ts", ".m2ts", ".mov", ".wmv"}
+                SUB_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".sub"}
+                INTERVAL = 60
+
+                def sync_once():
+                    if not os.path.isdir(VFS_ROOT):
+                        return
+                    dir_cache = {}
+                    expected = set()
+                    created = removed = 0
+
+                    for root, _, files in os.walk(VFS_ROOT):
+                        for name in files:
+                            ext = os.path.splitext(name)[1].lower()
+                            if ext not in VIDEO_EXTS:
+                                continue
+                            vpath = os.path.join(root, name)
+                            if not os.path.islink(vpath):
+                                continue
+                            target = os.readlink(vpath)
+                            if not os.path.isabs(target):
+                                target = os.path.normpath(os.path.join(root, target))
+                            real_dir = os.path.dirname(target)
+                            real_stem = os.path.splitext(os.path.basename(target))[0]
+                            real_prefix = (real_stem + ".").lower()
+                            vfs_stem = os.path.splitext(name)[0]
+
+                            entries = dir_cache.get(real_dir)
+                            if entries is None:
+                                try:
+                                    entries = os.listdir(real_dir)
+                                except OSError:
+                                    entries = []
+                                dir_cache[real_dir] = entries
+
+                            for f in entries:
+                                fext = os.path.splitext(f)[1].lower()
+                                if fext not in SUB_EXTS:
+                                    continue
+                                if not f.lower().startswith(real_prefix):
+                                    continue
+                                suffix = f[len(real_stem):]
+                                link_path = os.path.join(root, vfs_stem + suffix)
+                                real_sub = os.path.join(real_dir, f)
+                                expected.add(link_path)
+                                try:
+                                    if os.path.islink(link_path):
+                                        if os.readlink(link_path) == real_sub:
+                                            continue
+                                        os.unlink(link_path)
+                                    elif os.path.exists(link_path):
+                                        continue
+                                    os.symlink(real_sub, link_path)
+                                    created += 1
+                                except OSError as e:
+                                    print(f"warn: symlink {link_path}: {e}", flush=True)
+
+                    for root, _, files in os.walk(VFS_ROOT):
+                        for name in files:
+                            if os.path.splitext(name)[1].lower() not in SUB_EXTS:
+                                continue
+                            p = os.path.join(root, name)
+                            if os.path.islink(p) and p not in expected:
+                                try:
+                                    os.unlink(p)
+                                    removed += 1
+                                except OSError:
+                                    pass
+
+                    if created or removed:
+                        print(f"shoko-sub-sync: linked={created} removed={removed} total={len(expected)}", flush=True)
+
+                while True:
+                    try:
+                        sync_once()
+                    except Exception as e:
+                        print(f"shoko-sub-sync error: {e}", flush=True)
+                    time.sleep(INTERVAL)
+            securityContext: *contSec
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+
     defaultPodOptions:
       enableServiceLinks: false
       securityContext:
@@ -168,6 +266,8 @@ spec:
           silo:
             app:
               - path: /var/lib/silo
+            shoko-sub-sync:
+              - path: /var/lib/silo
 
       drive:
         type: nfs
@@ -176,6 +276,9 @@ spec:
         advancedMounts:
           silo:
             app:
+              - path: /mount/disk/
+                readOnly: true
+            shoko-sub-sync:
               - path: /mount/disk/
                 readOnly: true
 
