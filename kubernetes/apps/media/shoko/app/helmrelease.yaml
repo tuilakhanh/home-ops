@@ -91,6 +91,20 @@ spec:
             namespace: network
         hostnames:
           - "{{ .Release.Name }}.tuilakhanh.id.vn"
+      images:
+        parentRefs:
+          - name: envoy-external
+            namespace: network
+        hostnames:
+          - "shoko-img.tuilakhanh.id.vn"
+        rules:
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /api/v3/Image
+            backendRefs:
+              - identifier: app
+                port: 8111
 
     persistence:
       metadata:
