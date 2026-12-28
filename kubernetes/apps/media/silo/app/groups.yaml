@@ -1,0 +1,26 @@
+---
+apiVersion: kaniop.rs/v1beta1
+kind: KanidmGroup
+metadata:
+  name: silo-users
+spec:
+  kanidmName: silo_users
+  kanidmRef:
+    name: sso
+    namespace: security
+  description: Silo media server users
+  members:
+    - tuilakhanh
+---
+apiVersion: kaniop.rs/v1beta1
+kind: KanidmGroup
+metadata:
+  name: silo-admins
+spec:
+  kanidmName: silo_admins
+  kanidmRef:
+    name: sso
+    namespace: security
+  description: Silo media server administrators
+  members:
+    - tuilakhanh

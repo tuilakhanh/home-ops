@@ -1,0 +1,23 @@
+---
+# Issuer: https://idm.tuilakhanh.id.vn/oauth2/openid/silo
+# Credentials secret: silo-kanidm-oauth2-credentials (namespace: media)
+apiVersion: kaniop.rs/v1beta1
+kind: KanidmOAuth2Client
+metadata:
+  name: silo
+spec:
+  kanidmRef:
+    name: sso
+    namespace: security
+  displayname: Silo
+  origin: https://silo.tuilakhanh.id.vn/
+  redirectUrl:
+    - https://silo.tuilakhanh.id.vn/api/v2/auth/oauth/5/callback
+  scopeMap:
+    - group: silo_admins@idm.tuilakhanh.id.vn
+      scopes: [openid, profile, email, groups]
+    - group: silo_users@idm.tuilakhanh.id.vn
+      scopes: [openid, profile, email, groups]
+  strictRedirectUrl: true
+  preferShortUsername: true
+  disableConsentPrompt: true
