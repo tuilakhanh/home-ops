@@ -16,6 +16,13 @@ spec:
           memory: 512Mi
   image: kanidm/server:1.12.4
   logLevel: info
+  mailSender:
+    relay: smtp://smtp.gmail.com:587
+    fromAddress: noreply@tuilakhanh.id.vn
+    credentialsSecret:
+      name: vaultwarden-secret
+      usernameKey: SMTP_USERNAME
+      passwordKey: SMTP_PASSWORD
   groupNamespaceSelector: {}
   oauth2ClientNamespaceSelector: {}
   serviceAccountNamespaceSelector: {}
