@@ -9,5 +9,7 @@ spec:
     name: sso
     namespace: security
   description: Hermes administrators with full agent and terminal access
+  accountPolicy:
+    credentialTypeMinimum: mfa
   members:
     - tuilakhanh
