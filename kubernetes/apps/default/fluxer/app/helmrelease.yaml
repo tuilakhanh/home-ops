@@ -10,7 +10,7 @@ spec:
     spec:
       url: oci://ghcr.io/fluxerapp/charts/fluxer
       ref:
-        tag: 2026.1223.200053
+        tag: 2026.1231.64307
   interval: 1h
   values:
     domain: chat.tuilakhanh.id.vn
